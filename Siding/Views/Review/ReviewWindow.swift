@@ -8,7 +8,6 @@ struct ReviewWindow: View {
     @State private var web = DiffWebController()
     @State private var quickOpenIndex: FuzzyIndex?
     @State private var isQuickOpenPresented = false
-    @State private var unavailableReason: String?
     @AppStorage("ReviewDiffStyle") private var diffStyle = "unified"
     @AppStorage("ReviewExpandAll") private var expandAll = false
 
@@ -21,11 +20,8 @@ struct ReviewWindow: View {
             .focusedSceneValue(\.openQuickOpen, session?.state == .loaded ? QuickOpenAction(ref: ref) { isQuickOpenPresented = true } : nil)
             .task {
                 guard session == nil else { return }
-                guard let token = KeychainStore.loadToken() else {
-                    unavailableReason = "GitHub のトークンが未設定です。設定 (⌘,) で入力してください。"
-                    return
-                }
-                let session = ReviewSession(ref: ref, dataSource: ReviewClient(token: token))
+                // 再読み込みのたびにトークンを読み直す (設定で直したトークンを使うため)
+                let session = ReviewSession(ref: ref) { KeychainStore.loadToken().map { ReviewClient(token: $0) } }
                 self.session = session
                 await load(session)
             }
@@ -33,9 +29,7 @@ struct ReviewWindow: View {
 
     @ViewBuilder
     private var content: some View {
-        if let unavailableReason {
-            ContentUnavailableView("開けません", systemImage: "exclamationmark.triangle", description: Text(unavailableReason))
-        } else if let session {
+        if let session {
             switch session.state {
             case .loading:
                 ProgressView("読み込み中…")
@@ -117,11 +111,15 @@ struct ReviewWindow: View {
     private func show(_ item: ReviewItem, in session: ReviewSession) async {
         switch item {
         case .overview:
+            guard !Task.isCancelled else { return }
             fileUnavailableReason = nil
             guard let detail = session.detail else { return }
             web.showOverview(html: OverviewHTML.render(detail: detail, conversation: session.conversation))
         case .file(let path):
-            switch await session.content(for: path) {
+            let display = await session.content(for: path)
+            // 待っている間に別のファイルに切り替わっていたら、古い結果は表示しない
+            guard !Task.isCancelled, let display else { return }
+            switch display {
             case .diff(let payload):
                 fileUnavailableReason = nil
                 web.showFile(payload, options: options)

@@ -11,6 +11,7 @@ private actor FakeDataSource: ReviewDataSource {
     /// (commit, path) → 内容。登録がなければ notFound
     var contents: [String: FileContent] = [:]
     var failingContentPaths: Set<String> = []
+    var cancelledContentPaths: Set<String> = []
     private(set) var contentCalls: [(path: String, commit: String)] = []
 
     init(detail: Result<PRDetail, any Error> = .success(FakeDataSource.sampleDetail)) {
@@ -21,11 +22,13 @@ private actor FakeDataSource: ReviewDataSource {
                                        htmlURL: URL(string: "https://github.com/o/r/pull/1")!, baseRef: "main", headRef: "feature",
                                        baseSHA: "baseTip", headSHA: "head", isDraft: false)
 
-    func configure(files: [FileChange] = [], threads: [ReviewThread] = [], contents: [String: FileContent] = [:], failing: Set<String> = []) {
+    func configure(files: [FileChange] = [], threads: [ReviewThread] = [], contents: [String: FileContent] = [:],
+                   failing: Set<String> = [], cancelled: Set<String> = []) {
         self.files = files
         self.threads = threads
         self.contents = contents
         failingContentPaths = failing
+        cancelledContentPaths = cancelled
     }
 
     func detail(_ ref: PRRef) async throws -> PRDetail { try detailResult.get() }
@@ -36,6 +39,7 @@ private actor FakeDataSource: ReviewDataSource {
     func content(_ ref: PRRef, path: String, commit: String) async throws -> FileContent {
         contentCalls.append((path, commit))
         if failingContentPaths.contains(path) { throw GitHubError.http(status: 500) }
+        if cancelledContentPaths.contains(path) { throw URLError(.cancelled) }
         return contents["\(commit):\(path)"] ?? .notFound
     }
 }
@@ -178,5 +182,44 @@ struct ReviewSessionTests {
             return
         }
         #expect(message.contains("見つからない"))
+    }
+
+    @Test func cancelledContentLoadReturnsNilInsteadOfFailure() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb")], cancelled: ["a.rb"])
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(await session.content(for: "a.rb") == nil)
+    }
+
+    @Test func reloadUsesFreshDataSourceSoFixedTokenRecovers() async {
+        let broken = FakeDataSource(detail: .failure(GitHubError.unauthorized))
+        let fixed = FakeDataSource()
+        var sources: [any ReviewDataSource] = [broken, fixed]
+        let session = ReviewSession(ref: ref) { sources.removeFirst() }
+        await session.load()
+        #expect(session.state != .loaded)
+        await session.load()
+        #expect(session.state == .loaded)
+    }
+
+    @Test func missingTokenFailsWithMessage() async {
+        let session = ReviewSession(ref: ref) { nil }
+        await session.load()
+        guard case .failed(let message) = session.state else {
+            Issue.record("expected failed, got \(session.state)")
+            return
+        }
+        #expect(message.contains("トークン"))
+    }
+
+    @Test func hugeFileWithoutPatchIsTooLargeWithoutFetching() async {
+        let source = FakeDataSource()
+        let huge = FileChange(path: "generated.json", previousPath: nil, status: .modified, additions: 40_000, deletions: 30_000, hasPatch: false)
+        await source.configure(files: [huge])
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(await session.content(for: "generated.json") == .unavailable("ファイルが大きすぎます"))
+        #expect(await source.contentCalls.isEmpty)
     }
 }

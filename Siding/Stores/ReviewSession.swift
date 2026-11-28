@@ -45,19 +45,34 @@ final class ReviewSession {
     private(set) var threads: [ReviewThread] = []
     var selection: ReviewItem = .overview
 
-    private let dataSource: any ReviewDataSource
+    /// load のたびに呼んでデータソースを作り直す。設定でトークンを直したあと「再読み込み」で回復できるように。
+    /// nil を返したらトークンが未設定
+    private let makeDataSource: () -> (any ReviewDataSource)?
+    private var dataSource: (any ReviewDataSource)?
     /// 差分の base 側に使うコミット (base ブランチの先端ではなく merge base)
     private var baseCommit: String?
     /// キーは "commit:path"。コミット SHA が同じなら内容は変わらないので無効化しない (ウィンドウを閉じれば消える)
     private var contentCache: [String: FileContent] = [:]
 
-    init(ref: PRRef, dataSource: any ReviewDataSource) {
+    /// GitHub が patch を返さず、変更行数がこれより多いファイルは内容を取りに行かない (生成ファイルなどで巨大なことが多い)
+    static let maxLinesWithoutPatch = 20_000
+
+    init(ref: PRRef, makeDataSource: @escaping () -> (any ReviewDataSource)?) {
         self.ref = ref
-        self.dataSource = dataSource
+        self.makeDataSource = makeDataSource
+    }
+
+    convenience init(ref: PRRef, dataSource: any ReviewDataSource) {
+        self.init(ref: ref) { dataSource }
     }
 
     func load() async {
         state = .loading
+        guard let dataSource = makeDataSource() else {
+            state = .failed("GitHub のトークンが未設定です。設定 (⌘,) で入力してから再読み込みしてください。")
+            return
+        }
+        self.dataSource = dataSource
         do {
             let detail = try await dataSource.detail(ref)
             async let mergeBase = dataSource.mergeBase(ref, base: detail.baseSHA, head: detail.headSHA)
@@ -78,9 +93,13 @@ final class ReviewSession {
         }
     }
 
-    func content(for path: String) async -> FileDisplay {
+    /// 読み込みがキャンセルされた (別のファイルに切り替えた) ときは nil。呼び出し側は何も表示しない
+    func content(for path: String) async -> FileDisplay? {
         guard let detail, let baseCommit, let change = files.first(where: { $0.path == path }) else {
             return .unavailable("ファイルが見つかりません")
+        }
+        if !change.hasPatch && change.additions + change.deletions > Self.maxLinesWithoutPatch {
+            return .unavailable("ファイルが大きすぎます")
         }
         do {
             async let base: FileContent? = change.status == .added
@@ -88,6 +107,7 @@ final class ReviewSession {
             async let head: FileContent? = change.status == .removed
                 ? nil : cachedContent(path: change.path, commit: detail.headSHA)
             let (baseContent, headContent) = try await (base, head)
+            if Task.isCancelled { return nil }
             if let reason = Self.unavailableReason(baseContent) ?? Self.unavailableReason(headContent) {
                 return .unavailable(reason)
             }
@@ -95,6 +115,10 @@ final class ReviewSession {
             return .diff(FilePayload(path: change.path, previousPath: change.previousPath,
                                      baseContent: baseContent?.text, headContent: headContent?.text,
                                      threads: split.current, outdatedThreads: split.outdated))
+        } catch is CancellationError {
+            return nil
+        } catch let error as URLError where error.code == .cancelled {
+            return nil
         } catch {
             Log.store.error("content load failed path=\(path, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
             return .unavailable("読み込みに失敗しました: \(error.localizedDescription)")
@@ -104,6 +128,7 @@ final class ReviewSession {
     private func cachedContent(path: String, commit: String) async throws -> FileContent {
         let key = "\(commit):\(path)"
         if let cached = contentCache[key] { return cached }
+        guard let dataSource else { throw GitHubError.unauthorized }
         let content = try await dataSource.content(ref, path: path, commit: commit)
         contentCache[key] = content
         return content
