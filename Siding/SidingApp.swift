@@ -35,6 +35,8 @@ struct SidingApp: App {
             }
         }
         .defaultSize(width: 1400, height: 900)
+        // PR を指定せずに開くと空のウィンドウになるので、ファイルメニューの「新規レビューウィンドウ」は出さない
+        .commandsRemoved()
 
         Settings {
             SettingsView()
