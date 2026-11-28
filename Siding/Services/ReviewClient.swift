@@ -111,7 +111,8 @@ nonisolated struct ReviewClient: Sendable {
         let raw = try GitHubAPI.decoder().decode(RawDetail.self, from: data)
         return PRDetail(title: raw.title, bodyHTML: raw.bodyHTML ?? "", authorLogin: raw.user?.login, htmlURL: raw.htmlURL,
                         baseRef: raw.base.ref, headRef: raw.head.ref, baseSHA: raw.base.sha, headSHA: raw.head.sha,
-                        isDraft: raw.draft ?? false)
+                        isDraft: raw.draft ?? false,
+                        state: raw.state == "closed" ? (raw.merged == true ? .merged : .closed) : .open)
     }
 
     static func parseMergeBase(_ data: Data) throws -> String {
@@ -209,11 +210,13 @@ private nonisolated struct RawDetail: Decodable, Sendable {
     let user: RawUser?
     let htmlURL: URL
     let draft: Bool?
+    let state: String?
+    let merged: Bool?
     let base: Ref
     let head: Ref
 
     enum CodingKeys: String, CodingKey {
-        case title, user, draft, base, head
+        case title, user, draft, state, merged, base, head
         case bodyHTML = "body_html"
         case htmlURL = "html_url"
     }

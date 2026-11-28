@@ -74,7 +74,7 @@ defaults write net.mtgto.Siding NotificationsSinceDays -int 14
 
 ### Claude セッション
 
-- PR がマージ / クローズされたら worktree の削除を提案する (削除の処理 `WorktreeManager.remove` はある。UI はフェーズ 3 で指摘ファイルの扱いと一緒に決める)
+- ウィンドウを開かなくても、設定画面などで閉じた PR の worktree をまとめて削除できるようにする
 - macSKK の Ctrl+J (かな入力への切り替え) をターミナルが先に受け取って改行になる。Karabiner-Elements で Ctrl+J を「かな」キーに割り当てれば回避できる。アプリ側で直すなら `NSEvent.addLocalMonitorForEvents` で拾って `inputContext?.handleEvent` に渡す
 - `kubectl exec` 越しの起動と EKS の認証は未確認 (仕事の環境で確認する)
 - SwiftTerm 2.0.0 が出たら依存を 2.0.0 以上に上げる

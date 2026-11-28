@@ -32,6 +32,10 @@ struct ReviewWindow: View {
     @State private var threadsFetchedAt: Date?
     @State private var hasLoggedWindowOpened = false
     @State private var isSubmitPresented = false
+    @State private var isDeleteConfirmationPresented = false
+    @State private var deleteErrorMessage: String?
+    @State private var isDeleting = false
+    @State private var dismissedClosedBanner = false
 
     private var options: DiffViewOptions { DiffViewOptions(diffStyle: diffStyle, expandAll: expandAll) }
 
@@ -126,7 +130,11 @@ struct ReviewWindow: View {
         return NavigationSplitView {
             FileTreeView(tree: session.tree, commentCounts: session.commentCounts, selection: $session.selection)
         } detail: {
-            VSplitView {
+            VStack(spacing: 0) {
+                if let banner = closedBannerText(session) {
+                    closedBanner(banner)
+                }
+                VSplitView {
                 WebView(web.page)
                     .overlay {
                         if let reason = fileUnavailableReason {
@@ -151,6 +159,7 @@ struct ReviewWindow: View {
                             .frame(minHeight: 120, idealHeight: 320)
                     }
                 }
+                }
             }
         }
         .inspector(isPresented: $showsFindings) {
@@ -168,6 +177,17 @@ struct ReviewWindow: View {
             .inspectorColumnWidth(min: 260, ideal: 340, max: 520)
         }
         .task(id: workspaceConfig) { updateClaude(session) }
+        .alert("worktree を削除", isPresented: $isDeleteConfirmationPresented) {
+            Button("削除", role: .destructive) { Task { await deleteWorktree() } }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text(verbatim: "pr-\(ref.number) の worktree と指摘ファイルを削除します。決定した指摘と行動ログはアプリに残ります。Claude のセッションは終了します (会話の記録は残り、再接続すると worktree を作り直して再開できます)")
+        }
+        .alert("削除できませんでした", isPresented: Binding(get: { deleteErrorMessage != nil }, set: { if !$0 { deleteErrorMessage = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(deleteErrorMessage ?? "")
+        }
         .toolbar { toolbar(session) }
         .sheet(isPresented: $isSubmitPresented) {
             if let findingList {
@@ -237,6 +257,12 @@ struct ReviewWindow: View {
                 .disabled(findingList == nil)
                 .help(findingList == nil ? submitUnavailableHelp : "pending review を送信する")
 
+            Menu("その他", systemImage: "ellipsis.circle") {
+                Button("worktree を削除…", role: .destructive) { isDeleteConfirmationPresented = true }
+                    .disabled(workspaceConfig == nil || isDeleting)
+            }
+            .help("その他の操作")
+
             Toggle("指摘リスト", systemImage: "sidebar.trailing", isOn: $showsFindings)
                 .help("Claude の指摘のリストを表示する")
 
@@ -244,6 +270,45 @@ struct ReviewWindow: View {
             if let url = session.detail?.htmlURL {
                 Button("ブラウザで開く", systemImage: "safari") { openURL(url) }
             }
+        }
+    }
+
+    /// マージ / クローズされた PR で、worktree の削除を提案するバナーの文言 (置き場所が決まっていて、まだ閉じていないときだけ)
+    private func closedBannerText(_ session: ReviewSession) -> String? {
+        guard workspaceConfig != nil, !dismissedClosedBanner, let state = session.detail?.state else { return nil }
+        switch state {
+        case .open: return nil
+        case .merged: return "この PR はマージされています。worktree を削除しますか?"
+        case .closed: return "この PR はクローズされています。worktree を削除しますか?"
+        }
+    }
+
+    private func closedBanner(_ text: String) -> some View {
+        HStack {
+            Image(systemName: "info.circle")
+            Text(text)
+            Spacer()
+            Button("削除…") { isDeleteConfirmationPresented = true }
+                .disabled(isDeleting)
+            Button("閉じる") { dismissedClosedBanner = true }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.regularMaterial)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    /// Claude を止めてから worktree と PR のディレクトリを消し、未決の指摘も空にする
+    private func deleteWorktree() async {
+        guard let config = workspaceConfig, !isDeleting else { return }
+        isDeleting = true
+        defer { isDeleting = false }
+        claude?.stop()
+        do {
+            try await WorktreeManager(config: config, runner: ProcessRunner()).remove(ref)
+            findingList?.ingest(nil)
+        } catch {
+            deleteErrorMessage = error.localizedDescription
         }
     }
 

@@ -34,6 +34,11 @@ nonisolated struct PRDetail: Sendable, Equatable {
     let baseSHA: String
     let headSHA: String
     let isDraft: Bool
+    var state: PRState = .open
+}
+
+nonisolated enum PRState: Sendable, Equatable {
+    case open, closed, merged
 }
 
 nonisolated enum FileChangeStatus: String, Sendable {

@@ -49,6 +49,20 @@ struct ReviewClientDecodingTests {
         #expect(detail.authorLogin == nil)
     }
 
+    @Test func parsesDetailStateOpenClosedMerged() throws {
+        func state(_ fields: String) throws -> PRState {
+            let json = #"""
+            {"title":"t","html_url":"https://github.com/o/r/pull/1",\#(fields),
+             "base":{"ref":"main","sha":"a"},"head":{"ref":"f","sha":"b"}}
+            """#
+            return try ReviewClient.parseDetail(Data(json.utf8)).state
+        }
+        #expect(try state(#""state":"closed","merged":true"#) == .merged)
+        #expect(try state(#""state":"closed","merged":false"#) == .closed)
+        #expect(try state(#""state":"closed""#) == .closed)
+        #expect(try state(#""state":"open","merged":false"#) == .open)
+    }
+
     @Test func parsesMergeBase() throws {
         let json = #"{"merge_base_commit":{"sha":"abc"},"status":"ahead"}"#
         #expect(try ReviewClient.parseMergeBase(Data(json.utf8)) == "abc")
