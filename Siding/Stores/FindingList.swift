@@ -4,11 +4,15 @@ import Observation
 nonisolated enum FindingListError: LocalizedError, Equatable {
     case staleCommit
     case noToken
+    case alreadySubmitted
+    case findingGone
 
     var errorDescription: String? {
         switch self {
         case .staleCommit: "古いコミットへの指摘です。Claude に再確認させてください"
         case .noToken: "GitHub のトークンが未設定です"
+        case .alreadySubmitted: "この指摘はすでに送信されています。取り消すにはブラウザで操作してください"
+        case .findingGone: "この指摘は指摘ファイルから消えたか、すでに決定済みです"
         }
     }
 }
@@ -193,7 +197,8 @@ final class FindingList {
         append(.findingDecided(finding, state: .dismissed, reason: reason))
     }
 
-    /// 見送りと積んだものを未決に戻す。送信済みは何もしない
+    /// 見送りと積んだものを未決に戻す。送信済みは何もしない。
+    /// 積んだものは、コメントがまだ同じ pending review にあるときだけ消す (ブラウザなどで送信済みなら公開コメントを消さない)
     func undo(_ id: String) async throws {
         guard !busyIDs.contains(id), let decision = record.decisions[id] else { return }
         switch decision.state {
@@ -205,6 +210,12 @@ final class FindingList {
             guard let api = makeAPI() else { throw FindingListError.noToken }
             busyIDs.insert(id)
             defer { busyIDs.remove(id) }
+            let state = try await api.pendingReviewState(ref)
+            guard let reviewID = decision.reviewID, state.review?.id == reviewID else {
+                record.decisions[id]?.state = .submitted
+                saveRecord()
+                throw FindingListError.alreadySubmitted
+            }
             if let commentID = decision.commentID {
                 try await api.deleteComment(id: commentID)
             }
@@ -215,9 +226,10 @@ final class FindingList {
     }
 
     func queue(_ id: String, body: String, headSHA: String) async throws {
-        guard !busyIDs.contains(id), record.decisions[id] == nil,
-              let finding = findings.first(where: { $0.id == id })
-        else { return }
+        guard !busyIDs.contains(id) else { return }
+        guard record.decisions[id] == nil, let finding = findings.first(where: { $0.id == id }) else {
+            throw FindingListError.findingGone
+        }
         if isStale(finding, headSHA: headSHA) { throw FindingListError.staleCommit }
         guard let api = makeAPI() else { throw FindingListError.noToken }
         busyIDs.insert(id)
@@ -254,7 +266,12 @@ final class FindingList {
         let state = try await api.pendingReviewState(ref)
         try await api.submit(state, event: event, body: body)
 
-        let queuedIDs = record.decisions.filter { $0.value.state == .queued }.keys.sorted()
+        // 送信したレビューに積んだものだけを送信済みにする。ほかは reconcile に任せる
+        // (pending review がなかったときは本文だけのレビューができるので、どれも送信済みにしない)
+        let submittedReviewID = state.review?.id
+        let queuedIDs = record.decisions.filter {
+            $0.value.state == .queued && submittedReviewID != nil && $0.value.reviewID == submittedReviewID
+        }.keys.sorted()
         for id in queuedIDs {
             record.decisions[id]?.state = .submitted
         }

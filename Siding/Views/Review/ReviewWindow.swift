@@ -181,7 +181,7 @@ struct ReviewWindow: View {
             Button("削除", role: .destructive) { Task { await deleteWorktree() } }
             Button("キャンセル", role: .cancel) {}
         } message: {
-            Text(verbatim: "pr-\(ref.number) の worktree と指摘ファイルを削除します。決定した指摘と行動ログはアプリに残ります。Claude のセッションは終了します (会話の記録は残り、再接続すると worktree を作り直して再開できます)")
+            Text(verbatim: "pr-\(ref.number) の worktree と指摘ファイルを削除します。worktree の未コミットの変更も消えます。決定した指摘と行動ログはアプリに残ります。Claude のセッションは終了します (会話の記録は残り、再接続すると worktree を作り直して再開できます)")
         }
         .alert("削除できませんでした", isPresented: Binding(get: { deleteErrorMessage != nil }, set: { if !$0 { deleteErrorMessage = nil } })) {
             Button("OK") {}

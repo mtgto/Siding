@@ -45,6 +45,7 @@ nonisolated enum ClaudeLauncher {
         }
         ```
         `start_line` は範囲の指摘のときだけ付ける。
+        id は、消した指摘のものも含めて再利用しない。新しい指摘には、これまで使ったどの id とも違う id を付ける。
         """
     }
 

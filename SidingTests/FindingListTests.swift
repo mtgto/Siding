@@ -13,17 +13,23 @@ final class FakePendingReviewAPI: PendingReviewAPI {
         case submit(PendingReviewState, event: ReviewEvent, body: String)
     }
 
-    let state: PendingReviewState
+    /// pendingReviewState が返す状態 (setState でブラウザでの送信などを真似る)
+    var state: PendingReviewState { currentState.withLock { $0 } }
     let addThreadError: GitHubError?
     /// true なら submit は release() まで戻らない
     let holdSubmit: Bool
+    private let currentState: Mutex<PendingReviewState>
     private let received = Mutex<[Call]>([])
     private let submitContinuation = Mutex<CheckedContinuation<Void, Never>?>(nil)
 
     init(state: PendingReviewState, addThreadError: GitHubError? = nil, holdSubmit: Bool = false) {
-        self.state = state
+        currentState = Mutex(state)
         self.addThreadError = addThreadError
         self.holdSubmit = holdSubmit
+    }
+
+    func setState(_ state: PendingReviewState) {
+        currentState.withLock { $0 = state }
     }
 
     func releaseSubmit() {
@@ -34,7 +40,7 @@ final class FakePendingReviewAPI: PendingReviewAPI {
 
     func pendingReviewState(_ ref: PRRef) async throws -> PendingReviewState {
         received.withLock { $0.append(.state) }
-        return state
+        return currentState.withLock { $0 }
     }
 
     func createPendingReview(pullRequestID: String, commitOID: String) async throws -> PendingReview {
@@ -281,6 +287,22 @@ struct FindingListTests {
         #expect(list.undecided.map(\.id) == ["f1"])
     }
 
+    @Test func queueOfVanishedFindingThrows() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1"), entry("f2", path: "b.swift")]))
+        // シートを開いている間に指摘ファイルから消えた
+        list.ingest(file([entry("f2", path: "b.swift")]))
+        await #expect(throws: FindingListError.findingGone) { try await list.queue("f1", body: "b", headSHA: head) }
+        // すでに決定済み
+        list.dismiss("f2", reason: nil)
+        await #expect(throws: FindingListError.findingGone) { try await list.queue("f2", body: "b", headSHA: head) }
+        #expect(api.calls.isEmpty)
+        #expect(list.record.decisions["f1"] == nil)
+        #expect(list.record.decisions["f2"]?.state == .dismissed)
+    }
+
     @Test func queueWithoutTokenThrows() async {
         defer { try? FileManager.default.removeItem(at: dir) }
         let list = list(api: nil)
@@ -339,6 +361,49 @@ struct FindingListTests {
         #expect(list.undecided.map(\.id) == ["f1"])
         #expect(FindingRecordStore.load(from: recordURL).decisions.isEmpty)
         #expect(logRows("finding_undone").first?["from"] as? String == "queued")
+    }
+
+    @Test func undoAfterExternalSubmitDoesNotDelete() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1"), entry("f2", path: "b.swift")]))
+        try await list.queue("f1", body: "b", headSHA: head)
+        try await list.queue("f2", body: "b", headSHA: head)
+        // ブラウザでレビューを送信した (pending review がない)
+        api.setState(PendingReviewState(pullRequestID: "PR1", review: nil))
+        await #expect(throws: FindingListError.alreadySubmitted) { try await list.undo("f1") }
+        // ブラウザで送信したあと、別の pending review ができている
+        api.setState(PendingReviewState(
+            pullRequestID: "PR1", review: PendingReview(id: "R2", commitOID: head, commentCount: 0)))
+        await #expect(throws: FindingListError.alreadySubmitted) { try await list.undo("f2") }
+        #expect(!api.calls.contains { if case .delete = $0 { true } else { false } })
+        #expect(list.record.decisions["f1"]?.state == .submitted)
+        #expect(list.record.decisions["f2"]?.state == .submitted)
+        #expect(FindingRecordStore.load(from: recordURL).decisions["f1"]?.state == .submitted)
+        #expect(!logTypes().contains("finding_undone"))
+        #expect(list.busyIDs.isEmpty)
+    }
+
+    @Test func submitPromotesOnlyDecisionsInSubmittedReview() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1"), entry("f2", path: "b.swift")]))
+        try await list.queue("f1", body: "b1", headSHA: head)
+        // R1 がブラウザで消され、別の pending review R2 ができた
+        api.setState(PendingReviewState(
+            pullRequestID: "PR1", review: PendingReview(id: "R2", commitOID: head, commentCount: 0)))
+        try await list.queue("f2", body: "b2", headSHA: head)
+        try await list.submit(event: .comment, body: "まとめ")
+        #expect(list.record.decisions["f1"]?.state == .queued)
+        #expect(list.record.decisions["f2"]?.state == .submitted)
+        #expect(logRows("review_submitted").first?["queued_ids"] as? [String] == ["f2"])
+        // pending review がないときの送信 (本文だけのレビューができる) では何も送信済みにしない
+        api.setState(PendingReviewState(pullRequestID: "PR1", review: nil))
+        try await list.submit(event: .comment, body: "")
+        #expect(list.record.decisions["f1"]?.state == .queued)
+        #expect(logRows("review_submitted").last?["queued_ids"] as? [String] == [])
     }
 
     @Test func submitMarksQueuedAsSubmitted() async throws {
