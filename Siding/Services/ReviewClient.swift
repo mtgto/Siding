@@ -1,0 +1,318 @@
+import Foundation
+import os
+
+/// レビューウィンドウで使う PR のデータを GitHub から取得する。
+nonisolated struct ReviewClient: Sendable {
+    let token: String
+
+    /// これより大きいファイルは差分を表示しない
+    static let maxContentBytes = 1_048_576
+    /// files API の上限は 3000 件 (100 件 × 30 ページ)
+    static let maxFilePages = 30
+
+    // MARK: - API
+
+    func detail(_ ref: PRRef) async throws -> PRDetail {
+        let data = try await get("/repos/\(ref.repository)/pulls/\(ref.number)", accept: "application/vnd.github.full+json")
+        return try Self.parseDetail(data)
+    }
+
+    func mergeBase(_ ref: PRRef, base: String, head: String) async throws -> String {
+        let data = try await get("/repos/\(ref.repository)/compare/\(base)...\(head)")
+        return try Self.parseMergeBase(data)
+    }
+
+    func files(_ ref: PRRef) async throws -> [FileChange] {
+        var result: [FileChange] = []
+        for page in 1...Self.maxFilePages {
+            let data = try await get("/repos/\(ref.repository)/pulls/\(ref.number)/files", query: ["per_page": "100", "page": "\(page)"])
+            let batch = try Self.parseFiles(data)
+            result += batch
+            if batch.count < 100 { break }
+        }
+        return result
+    }
+
+    func conversation(_ ref: PRRef) async throws -> [ConversationItem] {
+        async let comments = get("/repos/\(ref.repository)/issues/\(ref.number)/comments", query: ["per_page": "100"], accept: "application/vnd.github.full+json")
+        async let reviews = get("/repos/\(ref.repository)/pulls/\(ref.number)/reviews", query: ["per_page": "100"], accept: "application/vnd.github.full+json")
+        return Self.mergeConversation(comments: try Self.parseIssueComments(try await comments),
+                                      reviews: try Self.parseReviews(try await reviews))
+    }
+
+    func reviewThreads(_ ref: PRRef) async throws -> [ReviewThread] {
+        var result: [ReviewThread] = []
+        var cursor: String?
+        repeat {
+            let variables = ReviewThreadsVariables(owner: ref.owner, name: ref.name, number: ref.number, after: cursor)
+            let data = try await graphQL(ReviewThreadsRequest(query: Self.reviewThreadsDocument, variables: variables))
+            let page = try Self.parseReviewThreads(data)
+            result += page.threads
+            cursor = page.endCursor
+        } while cursor != nil
+        return result
+    }
+
+    func content(_ ref: PRRef, path: String, commit: String) async throws -> FileContent {
+        var request = GitHubAPI.request(url: try url("/repos/\(ref.repository)/contents/\(path)", query: ["ref": commit]), token: token)
+        request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await GitHubAPI.session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
+        Log.network.info("GET contents status=\(http.statusCode, privacy: .public) path=\(path, privacy: .public)")
+        if http.statusCode == 401 { throw GitHubError.unauthorized }
+        if ![200, 403, 404].contains(http.statusCode) { throw GitHubError.http(status: http.statusCode) }
+        return Self.fileContent(data: data, status: http.statusCode)
+    }
+
+    // MARK: - HTTP
+
+    private func url(_ path: String, query: [String: String] = [:]) throws -> URL {
+        var components = URLComponents()
+        components.scheme = GitHubAPI.restBase.scheme
+        components.host = GitHubAPI.restBase.host
+        components.path = path
+        if !query.isEmpty {
+            components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        guard let url = components.url else { throw GitHubError.invalidResponse }
+        return url
+    }
+
+    private func get(_ path: String, query: [String: String] = [:], accept: String? = nil) async throws -> Data {
+        var request = GitHubAPI.request(url: try url(path, query: query), token: token)
+        if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
+        let (data, response) = try await GitHubAPI.session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
+        Log.network.info("GET \(path, privacy: .public) status=\(http.statusCode, privacy: .public)")
+        switch http.statusCode {
+        case 200: return data
+        case 401: throw GitHubError.unauthorized
+        default: throw GitHubError.http(status: http.statusCode)
+        }
+    }
+
+    private func graphQL(_ body: some Encodable) async throws -> Data {
+        var request = GitHubAPI.request(url: GitHubAPI.graphQLURL, token: token, method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await GitHubAPI.session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
+        Log.network.info("POST graphql reviewThreads status=\(http.statusCode, privacy: .public)")
+        switch http.statusCode {
+        case 200: return data
+        case 401: throw GitHubError.unauthorized
+        default: throw GitHubError.http(status: http.statusCode)
+        }
+    }
+
+    // MARK: - Parsing
+
+    static func parseDetail(_ data: Data) throws -> PRDetail {
+        let raw = try GitHubAPI.decoder().decode(RawDetail.self, from: data)
+        return PRDetail(title: raw.title, bodyHTML: raw.bodyHTML ?? "", authorLogin: raw.user?.login, htmlURL: raw.htmlURL,
+                        baseRef: raw.base.ref, headRef: raw.head.ref, baseSHA: raw.base.sha, headSHA: raw.head.sha,
+                        isDraft: raw.draft ?? false)
+    }
+
+    static func parseMergeBase(_ data: Data) throws -> String {
+        try GitHubAPI.decoder().decode(RawCompare.self, from: data).mergeBaseCommit.sha
+    }
+
+    static func parseFiles(_ data: Data) throws -> [FileChange] {
+        try GitHubAPI.decoder().decode([RawFile].self, from: data).map { raw in
+            FileChange(path: raw.filename, previousPath: raw.previousFilename,
+                       status: FileChangeStatus(rawValue: raw.status) ?? .changed,
+                       additions: raw.additions, deletions: raw.deletions, hasPatch: raw.patch != nil)
+        }
+    }
+
+    static func parseIssueComments(_ data: Data) throws -> [ConversationItem] {
+        try GitHubAPI.decoder().decode([RawIssueComment].self, from: data).map { raw in
+            ConversationItem(id: "comment-\(raw.id)", authorLogin: raw.user?.login, bodyHTML: raw.bodyHTML ?? "",
+                             createdAt: raw.createdAt, url: raw.htmlURL, kind: .comment)
+        }
+    }
+
+    /// 本文のないレビュー (Approve だけなど) は会話に出さない
+    static func parseReviews(_ data: Data) throws -> [ConversationItem] {
+        try GitHubAPI.decoder().decode([RawReview].self, from: data).compactMap { raw in
+            guard let body = raw.bodyHTML, !body.isEmpty, let submittedAt = raw.submittedAt else { return nil }
+            return ConversationItem(id: "review-\(raw.id)", authorLogin: raw.user?.login, bodyHTML: body,
+                                    createdAt: submittedAt, url: raw.htmlURL, kind: .review(state: raw.state))
+        }
+    }
+
+    static func mergeConversation(comments: [ConversationItem], reviews: [ConversationItem]) -> [ConversationItem] {
+        (comments + reviews).sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// 次のページがなければ `endCursor` は nil
+    static func parseReviewThreads(_ data: Data) throws -> (threads: [ReviewThread], endCursor: String?) {
+        let response = try GitHubAPI.decoder().decode(ReviewThreadsResponse.self, from: data)
+        if let errors = response.errors, !errors.isEmpty {
+            throw GitHubError.graphQL(messages: errors.map(\.message))
+        }
+        guard let connection = response.data?.repository?.pullRequest?.reviewThreads else { throw GitHubError.invalidResponse }
+        let threads = connection.nodes.map { node in
+            ReviewThread(id: node.id, path: node.path, line: node.line, originalLine: node.originalLine,
+                         diffSide: DiffSide(rawValue: node.diffSide) ?? .right, isResolved: node.isResolved,
+                         isOutdated: node.isOutdated,
+                         comments: node.comments.nodes.map { comment in
+                             ReviewComment(id: comment.id, authorLogin: comment.author?.login, bodyHTML: comment.bodyHTML,
+                                           createdAt: comment.createdAt, url: comment.url, isPending: comment.state == "PENDING")
+                         })
+        }
+        return (threads, connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : nil)
+    }
+
+    static func fileContent(data: Data, status: Int) -> FileContent {
+        switch status {
+        case 404:
+            return .notFound
+        case 403:
+            // 大きすぎるファイルは 403 と too_large のエラーが返る
+            return String(decoding: data, as: UTF8.self).contains("too_large") ? .tooLarge : .notFound
+        default:
+            if data.count > maxContentBytes { return .tooLarge }
+            guard let text = String(data: data, encoding: .utf8), !text.contains("\0") else { return .binary }
+            return .text(text)
+        }
+    }
+
+    private static let reviewThreadsDocument = """
+    query($owner: String!, $name: String!, $number: Int!, $after: String) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          reviewThreads(first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              id path line originalLine diffSide isResolved isOutdated
+              comments(first: 100) {
+                nodes { id author { login } bodyHTML createdAt url state }
+              }
+            }
+          }
+        }
+      }
+    }
+    """
+}
+
+// MARK: - Raw responses
+
+private nonisolated struct RawUser: Decodable, Sendable { let login: String }
+
+private nonisolated struct RawDetail: Decodable, Sendable {
+    struct Ref: Decodable, Sendable { let ref: String; let sha: String }
+    let title: String
+    let bodyHTML: String?
+    let user: RawUser?
+    let htmlURL: URL
+    let draft: Bool?
+    let base: Ref
+    let head: Ref
+
+    enum CodingKeys: String, CodingKey {
+        case title, user, draft, base, head
+        case bodyHTML = "body_html"
+        case htmlURL = "html_url"
+    }
+}
+
+private nonisolated struct RawCompare: Decodable, Sendable {
+    struct Commit: Decodable, Sendable { let sha: String }
+    let mergeBaseCommit: Commit
+    enum CodingKeys: String, CodingKey { case mergeBaseCommit = "merge_base_commit" }
+}
+
+private nonisolated struct RawFile: Decodable, Sendable {
+    let filename: String
+    let previousFilename: String?
+    let status: String
+    let additions: Int
+    let deletions: Int
+    let patch: String?
+
+    enum CodingKeys: String, CodingKey {
+        case filename, status, additions, deletions, patch
+        case previousFilename = "previous_filename"
+    }
+}
+
+private nonisolated struct RawIssueComment: Decodable, Sendable {
+    let id: Int
+    let user: RawUser?
+    let bodyHTML: String?
+    let createdAt: Date
+    let htmlURL: URL
+
+    enum CodingKeys: String, CodingKey {
+        case id, user
+        case bodyHTML = "body_html"
+        case createdAt = "created_at"
+        case htmlURL = "html_url"
+    }
+}
+
+private nonisolated struct RawReview: Decodable, Sendable {
+    let id: Int
+    let user: RawUser?
+    let bodyHTML: String?
+    let state: String
+    /// pending のレビューには submitted_at がない
+    let submittedAt: Date?
+    let htmlURL: URL
+
+    enum CodingKeys: String, CodingKey {
+        case id, user, state
+        case bodyHTML = "body_html"
+        case submittedAt = "submitted_at"
+        case htmlURL = "html_url"
+    }
+}
+
+private nonisolated struct ReviewThreadsVariables: Encodable, Sendable {
+    let owner: String
+    let name: String
+    let number: Int
+    let after: String?
+}
+
+private nonisolated struct ReviewThreadsRequest: Encodable, Sendable {
+    let query: String
+    let variables: ReviewThreadsVariables
+}
+
+private nonisolated struct ReviewThreadsResponse: Decodable, Sendable {
+    struct DataField: Decodable, Sendable { let repository: Repository? }
+    struct Repository: Decodable, Sendable { let pullRequest: PullRequestField? }
+    struct PullRequestField: Decodable, Sendable { let reviewThreads: Connection }
+    struct Connection: Decodable, Sendable {
+        struct PageInfo: Decodable, Sendable { let hasNextPage: Bool; let endCursor: String? }
+        let pageInfo: PageInfo
+        let nodes: [Node]
+    }
+    struct Node: Decodable, Sendable {
+        struct Comments: Decodable, Sendable { let nodes: [Comment] }
+        let id: String
+        let path: String
+        let line: Int?
+        let originalLine: Int?
+        let diffSide: String
+        let isResolved: Bool
+        let isOutdated: Bool
+        let comments: Comments
+    }
+    struct Comment: Decodable, Sendable {
+        let id: String
+        let author: RawUser?
+        let bodyHTML: String
+        let createdAt: Date
+        let url: URL
+        let state: String
+    }
+    struct GraphQLErrorItem: Decodable, Sendable { let message: String }
+
+    let data: DataField?
+    let errors: [GraphQLErrorItem]?
+}

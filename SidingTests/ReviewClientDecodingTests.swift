@@ -1,0 +1,138 @@
+import Foundation
+import Testing
+@testable import Siding
+
+struct ReviewClientDecodingTests {
+    @Test func parsesRenamedFileWithPreviousPath() throws {
+        let json = #"""
+        [
+          {"filename":"b/new.rb","previous_filename":"a/old.rb","status":"renamed","additions":1,"deletions":0,"patch":"@@ -1 +1 @@"},
+          {"filename":"img.png","status":"added","additions":0,"deletions":0}
+        ]
+        """#
+        let files = try ReviewClient.parseFiles(Data(json.utf8))
+        #expect(files[0] == FileChange(path: "b/new.rb", previousPath: "a/old.rb", status: .renamed, additions: 1, deletions: 0, hasPatch: true))
+        #expect(files[1].previousPath == nil)
+        #expect(files[1].hasPatch == false)
+    }
+
+    @Test func parsesUnknownFileStatusAsChanged() throws {
+        let json = #"[{"filename":"a.rb","status":"something_new","additions":0,"deletions":0}]"#
+        let files = try ReviewClient.parseFiles(Data(json.utf8))
+        #expect(files[0].status == .changed)
+    }
+
+    @Test func parsesDetailWithHTMLBody() throws {
+        let json = #"""
+        {"title":"Add feature","body_html":"<p>hello</p>","user":{"login":"alice"},"html_url":"https://github.com/o/r/pull/12",
+         "draft":true,"base":{"ref":"main","sha":"base123"},"head":{"ref":"feature","sha":"head456"}}
+        """#
+        let detail = try ReviewClient.parseDetail(Data(json.utf8))
+        #expect(detail.title == "Add feature")
+        #expect(detail.bodyHTML == "<p>hello</p>")
+        #expect(detail.authorLogin == "alice")
+        #expect(detail.htmlURL == URL(string: "https://github.com/o/r/pull/12"))
+        #expect(detail.isDraft)
+        #expect(detail.baseRef == "main")
+        #expect(detail.baseSHA == "base123")
+        #expect(detail.headRef == "feature")
+        #expect(detail.headSHA == "head456")
+    }
+
+    @Test func parsesDetailWithoutBody() throws {
+        let json = #"""
+        {"title":"t","body_html":null,"user":null,"html_url":"https://github.com/o/r/pull/1",
+         "draft":false,"base":{"ref":"main","sha":"a"},"head":{"ref":"f","sha":"b"}}
+        """#
+        let detail = try ReviewClient.parseDetail(Data(json.utf8))
+        #expect(detail.bodyHTML == "")
+        #expect(detail.authorLogin == nil)
+    }
+
+    @Test func parsesMergeBase() throws {
+        let json = #"{"merge_base_commit":{"sha":"abc"},"status":"ahead"}"#
+        #expect(try ReviewClient.parseMergeBase(Data(json.utf8)) == "abc")
+    }
+
+    @Test func conversationIsSortedByCreatedAtAndSkipsEmptyReviews() throws {
+        let comments = #"""
+        [{"id":1,"user":{"login":"bob"},"body_html":"<p>late</p>","created_at":"2026-11-03T00:00:00Z","html_url":"https://github.com/o/r/pull/1#issuecomment-1"}]
+        """#
+        let reviews = #"""
+        [
+          {"id":2,"user":{"login":"carol"},"body_html":"<p>early</p>","state":"CHANGES_REQUESTED","submitted_at":"2026-11-01T00:00:00Z","html_url":"https://github.com/o/r/pull/1#pullrequestreview-2"},
+          {"id":3,"user":{"login":"dave"},"body_html":"","state":"APPROVED","submitted_at":"2026-11-02T00:00:00Z","html_url":"https://github.com/o/r/pull/1#pullrequestreview-3"},
+          {"id":4,"user":{"login":"erin"},"body_html":null,"state":"COMMENTED","submitted_at":"2026-11-02T00:00:00Z","html_url":"https://github.com/o/r/pull/1#pullrequestreview-4"}
+        ]
+        """#
+        let items = ReviewClient.mergeConversation(
+            comments: try ReviewClient.parseIssueComments(Data(comments.utf8)),
+            reviews: try ReviewClient.parseReviews(Data(reviews.utf8))
+        )
+        #expect(items.map(\.authorLogin) == ["carol", "bob"])
+        #expect(items[0].kind == .review(state: "CHANGES_REQUESTED"))
+        #expect(items[1].kind == .comment)
+        #expect(items[1].bodyHTML == "<p>late</p>")
+    }
+
+    @Test func parsesReviewThreadsWithOutdatedAndPending() throws {
+        let json = #"""
+        {"data":{"repository":{"pullRequest":{"reviewThreads":{
+          "pageInfo":{"hasNextPage":true,"endCursor":"Y3Vyc29y"},
+          "nodes":[
+            {"id":"T1","path":"a.rb","line":null,"originalLine":10,"diffSide":"RIGHT","isResolved":false,"isOutdated":true,
+             "comments":{"nodes":[{"id":"C1","author":{"login":"alice"},"bodyHTML":"<p>old</p>","createdAt":"2026-11-01T00:00:00Z","url":"https://github.com/o/r/pull/1#discussion_r1","state":"SUBMITTED"}]}},
+            {"id":"T2","path":"b.rb","line":5,"originalLine":5,"diffSide":"LEFT","isResolved":true,"isOutdated":false,
+             "comments":{"nodes":[{"id":"C2","author":null,"bodyHTML":"<p>mine</p>","createdAt":"2026-11-02T00:00:00Z","url":"https://github.com/o/r/pull/1#discussion_r2","state":"PENDING"}]}}
+          ]}}}}}
+        """#
+        let result = try ReviewClient.parseReviewThreads(Data(json.utf8))
+        #expect(result.threads.map(\.id) == ["T1", "T2"])
+        #expect(result.threads[0].line == nil)
+        #expect(result.threads[0].originalLine == 10)
+        #expect(result.threads[0].isOutdated)
+        #expect(result.threads[0].comments[0].isPending == false)
+        #expect(result.threads[1].diffSide == .left)
+        #expect(result.threads[1].isResolved)
+        #expect(result.threads[1].comments[0].isPending)
+        #expect(result.threads[1].comments[0].authorLogin == nil)
+        #expect(result.endCursor == "Y3Vyc29y")
+    }
+
+    @Test func reviewThreadsWithoutNextPageHaveNoCursor() throws {
+        let json = #"""
+        {"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":"eA=="},"nodes":[]}}}}}
+        """#
+        #expect(try ReviewClient.parseReviewThreads(Data(json.utf8)).endCursor == nil)
+    }
+
+    @Test func reviewThreadsThrowGraphQLErrors() {
+        let json = #"{"data":null,"errors":[{"message":"Could not resolve to a PullRequest"}]}"#
+        #expect(throws: GitHubError.self) {
+            try ReviewClient.parseReviewThreads(Data(json.utf8))
+        }
+    }
+
+    @Test func prRefFromPullRequestSplitsRepository() {
+        let pr = PullRequest(id: "PR_1", number: 7, title: "t", url: URL(string: "https://github.com/o/r/pull/7")!,
+                             updatedAt: .now, isDraft: false, repository: "o/r", repositoryID: 1,
+                             authorLogin: nil, commentCount: 0, reviewDecision: nil)
+        #expect(PRRef(pullRequest: pr) == PRRef(owner: "o", name: "r", number: 7))
+        #expect(PRRef(owner: "o", name: "r", number: 7).repository == "o/r")
+    }
+
+    @Test func prRefFromPullRequestWithoutSlashIsNil() {
+        let pr = PullRequest(id: "PR_1", number: 7, title: "t", url: URL(string: "https://github.com/o/r/pull/7")!,
+                             updatedAt: .now, isDraft: false, repository: "broken", repositoryID: 1,
+                             authorLogin: nil, commentCount: 0, reviewDecision: nil)
+        #expect(PRRef(pullRequest: pr) == nil)
+    }
+
+    @Test func contentDecodesUTF8TextAndDetectsBinary() {
+        #expect(ReviewClient.fileContent(data: Data("puts 1\n".utf8), status: 200) == .text("puts 1\n"))
+        #expect(ReviewClient.fileContent(data: Data([0xFF, 0xFE, 0x00, 0x01]), status: 200) == .binary)
+        #expect(ReviewClient.fileContent(data: Data(), status: 404) == .notFound)
+        #expect(ReviewClient.fileContent(data: Data(#"{"errors":[{"code":"too_large"}]}"#.utf8), status: 403) == .tooLarge)
+        #expect(ReviewClient.fileContent(data: Data(count: 1_048_577), status: 200) == .tooLarge)
+    }
+}
