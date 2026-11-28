@@ -37,3 +37,38 @@ a { color: var(--accent); }
 .comment-header { color: var(--muted); font-size: 12px; }
 .badge { border-radius: 10px; padding: 0 6px; font-size: 11px; border: 1px solid currentColor; }
 .badge.pending { color: var(--pending); }
+
+/* PR の説明を会話のコメントと同じように枠で囲む */
+.overview .body { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; }
+/* Markdown の表 (GitHub の body_html) */
+.markdown table { border-collapse: collapse; margin: 8px 0; }
+.markdown th, .markdown td { border: 1px solid var(--border); padding: 4px 12px; }
+.markdown th { background: var(--bg-subtle); }
+.markdown tr:nth-child(2n) td { background: var(--bg-subtle); }
+/* コードブロックの色付け。GitHub の body_html に付いている pl-* クラスに GitHub (Primer) と同じ色を当てる */
+.markdown .highlight pre { background: var(--bg-subtle); }
+.pl-c { color: #59636e; }
+.pl-c1, .pl-s .pl-v { color: #0550ae; }
+.pl-e, .pl-en { color: #6639ba; }
+.pl-smi, .pl-s .pl-s1 { color: #1f2328; }
+.pl-ent { color: #0550ae; }
+.pl-k { color: #cf222e; }
+.pl-s, .pl-pds, .pl-sr, .pl-s .pl-pse .pl-s1 { color: #0a3069; }
+.pl-v, .pl-smw { color: #953800; }
+.pl-bu, .pl-ii { color: #82071e; }
+.pl-mi1 { color: #116329; background: #dafbe1; }
+.pl-md { color: #82071e; background: #ffebe9; }
+.pl-mh, .pl-mh .pl-en, .pl-ms { color: #0550ae; font-weight: bold; }
+@media (prefers-color-scheme: dark) {
+  .pl-c { color: #9198a1; }
+  .pl-c1, .pl-s .pl-v, .pl-ent { color: #79c0ff; }
+  .pl-e, .pl-en { color: #d2a8ff; }
+  .pl-smi, .pl-s .pl-s1 { color: #f0f6fc; }
+  .pl-k { color: #ff7b72; }
+  .pl-s, .pl-pds, .pl-sr, .pl-s .pl-pse .pl-s1 { color: #a5d6ff; }
+  .pl-v, .pl-smw { color: #ffa657; }
+  .pl-bu, .pl-ii { color: #f85149; }
+  .pl-mi1 { color: #aff5b4; background: #033a16; }
+  .pl-md { color: #ffdcd7; background: #67060c; }
+  .pl-mh, .pl-mh .pl-en, .pl-ms { color: #1f6feb; }
+}

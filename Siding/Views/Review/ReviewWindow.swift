@@ -8,6 +8,7 @@ struct ReviewWindow: View {
     @State private var web = DiffWebController()
     @State private var quickOpenIndex: FuzzyIndex?
     @State private var isQuickOpenPresented = false
+    @Environment(\.openURL) private var openURL
     @AppStorage("ReviewDiffStyle") private var diffStyle = "unified"
     @AppStorage("ReviewExpandAll") private var expandAll = false
 
@@ -15,7 +16,8 @@ struct ReviewWindow: View {
 
     var body: some View {
         content
-            .navigationTitle(session?.detail.map { "\($0.title) #\(ref.number)" } ?? "\(ref.repository)#\(ref.number)")
+            // LocalizedStringKey で補間すると PR 番号が "1,234" のように桁区切りされるので Text(verbatim:) にする
+            .navigationTitle(Text(verbatim: session?.detail.map { "\($0.title) #\(ref.number)" } ?? "\(ref.repository)#\(ref.number)"))
             .navigationSubtitle(ref.repository)
             .focusedSceneValue(\.openQuickOpen, session?.state == .loaded ? QuickOpenAction(ref: ref) { isQuickOpenPresented = true } : nil)
             .task {
@@ -53,7 +55,7 @@ struct ReviewWindow: View {
     private func loaded(_ session: ReviewSession) -> some View {
         @Bindable var session = session
         return NavigationSplitView {
-            FileTreeView(tree: session.tree, selection: $session.selection)
+            FileTreeView(tree: session.tree, commentCounts: session.commentCounts, selection: $session.selection)
         } detail: {
             WebView(web.page)
                 .overlay {
@@ -80,11 +82,11 @@ struct ReviewWindow: View {
     private func toolbar(_ session: ReviewSession) -> some ToolbarContent {
         ToolbarItemGroup {
             Picker("表示", selection: $diffStyle) {
-                Text("Unified").tag("unified")
-                Text("Split").tag("split")
+                Text("統合").tag("unified")
+                Text("左右").tag("split")
             }
             .pickerStyle(.segmented)
-            .help("差分の表示方法")
+            .help("差分の表示方法 (統合: 1 列 / 左右: 変更前と変更後を並べる)")
 
             Toggle("ファイル全体", systemImage: "arrow.up.and.down.text.horizontal", isOn: $expandAll)
                 .help("差分の外の行もすべて表示する")
@@ -94,8 +96,9 @@ struct ReviewWindow: View {
 
             Button("再読み込み", systemImage: "arrow.clockwise") { Task { await load(session) } }
 
+            // Link をツールバーに置くとボタンの大きさにならずはみ出すので Button にする
             if let url = session.detail?.htmlURL {
-                Link(destination: url) { Label("ブラウザで開く", systemImage: "safari") }
+                Button("ブラウザで開く", systemImage: "safari") { openURL(url) }
             }
         }
     }

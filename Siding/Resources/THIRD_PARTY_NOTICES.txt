@@ -3,7 +3,7 @@ Siding uses the following third-party software.
 ================================================================================
 Octicons (@primer/octicons 19.42.0)
 https://github.com/primer/octicons
-Used icons: check-circle-16, file-diff-16, eye-16
+Used icons: check-circle-16, file-diff-16, eye-16, file-added-16, file-removed-16, file-moved-16
 ================================================================================
 
 MIT License

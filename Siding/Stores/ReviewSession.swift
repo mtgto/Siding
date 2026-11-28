@@ -43,6 +43,8 @@ final class ReviewSession {
     private(set) var tree: [FileTreeNode] = []
     private(set) var conversation: [ConversationItem] = []
     private(set) var threads: [ReviewThread] = []
+    /// ファイルごとのインラインコメント数 (返信と自分の未送信のコメントを含む)。ツリーに表示する
+    private(set) var commentCounts: [String: Int] = [:]
     var selection: ReviewItem = .overview
 
     /// load のたびに呼んでデータソースを作り直す。設定でトークンを直したあと「再読み込み」で回復できるように。
@@ -83,6 +85,9 @@ final class ReviewSession {
             self.baseCommit = try await mergeBase
             self.conversation = try await conversation
             self.threads = try await threads
+            self.commentCounts = self.threads.reduce(into: [:]) { counts, thread in
+                counts[thread.path, default: 0] += thread.comments.count
+            }
             self.files = loadedFiles
             self.tree = FileTreeNode.build(loadedFiles)
             self.detail = detail

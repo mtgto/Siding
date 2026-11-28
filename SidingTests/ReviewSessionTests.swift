@@ -222,4 +222,23 @@ struct ReviewSessionTests {
         #expect(await session.content(for: "generated.json") == .unavailable("ファイルが大きすぎます"))
         #expect(await source.contentCalls.isEmpty)
     }
+
+    @Test func countsCommentsPerFileIncludingPending() async {
+        func comment(_ id: String, pending: Bool = false) -> ReviewComment {
+            ReviewComment(id: id, authorLogin: nil, bodyHTML: "", createdAt: .now, url: URL(string: "https://github.com")!, isPending: pending)
+        }
+        let threads = [
+            ReviewThread(id: "t1", path: "a.rb", line: 3, originalLine: 3, diffSide: .right, isResolved: false, isOutdated: false,
+                         comments: [comment("c1"), comment("c2")]),
+            ReviewThread(id: "t2", path: "a.rb", line: nil, originalLine: 9, diffSide: .right, isResolved: true, isOutdated: true,
+                         comments: [comment("c3", pending: true)]),
+            ReviewThread(id: "t3", path: "b.rb", line: 1, originalLine: 1, diffSide: .left, isResolved: false, isOutdated: false,
+                         comments: [comment("c4")]),
+        ]
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb"), change("b.rb"), change("c.rb")], threads: threads)
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(session.commentCounts == ["a.rb": 3, "b.rb": 1])
+    }
 }
