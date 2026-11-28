@@ -1,0 +1,115 @@
+import Foundation
+import Testing
+@testable import Siding
+
+struct FindingTests {
+    private func parse(_ json: String) throws(FindingsFileError) -> FindingsParseResult {
+        try FindingsFile.parse(Data(json.utf8))
+    }
+
+    private func finding(
+        severity: Finding.Severity = .must, line: Int? = 42, side: DiffSide = .right,
+        suggestion: String? = nil
+    ) -> Finding {
+        Finding(
+            id: "f1", severity: severity, path: "a.swift", line: line, startLine: nil, side: side,
+            commit: nil, title: "タイトル", body: "本文", suggestion: suggestion, verified: nil, source: .myReview)
+    }
+
+    @Test func parsesFindingWithSnakeCaseKeys() throws {
+        let result = try parse("""
+        {"findings": [{"id": "f1", "severity": "ask", "path": "a/b.swift", "line": 42, "start_line": 40,
+        "side": "LEFT", "commit": "abc123", "title": "T", "body": "B", "suggestion": "x", "verified": "swift test: ok",
+        "source": "user", "unknown": 1}]}
+        """)
+        #expect(result.problems.isEmpty)
+        #expect(result.findings == [
+            Finding(id: "f1", severity: .ask, path: "a/b.swift", line: 42, startLine: 40, side: .left,
+                    commit: "abc123", title: "T", body: "B", suggestion: "x", verified: "swift test: ok", source: .user)
+        ])
+    }
+
+    @Test func appliesDefaultsForSideAndSource() throws {
+        let result = try parse("""
+        {"findings": [{"id": "f1", "severity": "nits", "path": "a", "line": 1, "title": "T", "body": "B"}]}
+        """)
+        #expect(result.findings.first?.side == .right)
+        #expect(result.findings.first?.source == .myReview)
+    }
+
+    @Test func fileLevelFindingHasNoLine() throws {
+        let result = try parse("""
+        {"findings": [{"id": "f1", "severity": "must", "path": "a", "title": "T", "body": "B"}]}
+        """)
+        #expect(result.problems.isEmpty)
+        #expect(result.findings.count == 1)
+        #expect(result.findings[0].line == nil)
+    }
+
+    @Test func invalidEntryIsDroppedWithProblem() throws {
+        let result = try parse("""
+        {"findings": [
+        {"id": "f1", "severity": "must", "path": "a", "line": 1, "title": "T", "body": "B"},
+        {"id": "f2", "severity": "high", "path": "a", "line": 1, "title": "T", "body": "B"}]}
+        """)
+        #expect(result.findings.map(\.id) == ["f1"])
+        #expect(result.problems.count == 1)
+        #expect(result.problems[0].contains("2 件目"))
+        #expect(result.problems[0].contains("f2"))
+    }
+
+    @Test func startLineNotBeforeLineIsProblem() throws {
+        let result = try parse("""
+        {"findings": [{"id": "f1", "severity": "must", "path": "a", "line": 5, "start_line": 5, "title": "T", "body": "B"}]}
+        """)
+        #expect(result.findings.isEmpty)
+        #expect(result.problems.count == 1)
+    }
+
+    @Test func duplicateIDsKeepFirstAndReportProblem() throws {
+        let result = try parse("""
+        {"findings": [
+        {"id": "f1", "severity": "must", "path": "a", "line": 1, "title": "first", "body": "B"},
+        {"id": "f1", "severity": "ask", "path": "a", "line": 2, "title": "second", "body": "B"}]}
+        """)
+        #expect(result.findings.map(\.title) == ["first"])
+        #expect(result.problems.count == 1)
+    }
+
+    @Test func brokenJSONThrowsInvalidJSON() {
+        #expect(throws: FindingsFileError.self) { try parse(#"{"findings": ["#) }
+        do {
+            _ = try parse(#"{"findings": ["#)
+        } catch {
+            guard case .invalidJSON = error else {
+                Issue.record("unexpected error \(error)")
+                return
+            }
+        }
+        #expect(throws: FindingsFileError.self) { try parse(#"[]"#) }
+    }
+
+    @Test func commentBodyHasSeverityTitleAndSuggestion() {
+        let body = FindingComment.body(for: finding(suggestion: "let x = 1\n\n"))
+        #expect(body == "[must] タイトル\n\n本文\n\n```suggestion\nlet x = 1\n```")
+    }
+
+    @Test func commentBodyWithoutSuggestionHasNoFence() {
+        let body = FindingComment.body(for: finding())
+        #expect(body == "[must] タイトル\n\n本文")
+    }
+
+    @Test func leftSideSuggestionIsPlainCode() {
+        let left = FindingComment.body(for: finding(side: .left, suggestion: "old"))
+        #expect(!left.contains("```suggestion"))
+        #expect(left.contains("修正案:\n```\nold\n```"))
+        let fileLevel = FindingComment.body(for: finding(line: nil, suggestion: "old"))
+        #expect(!fileLevel.contains("```suggestion"))
+        #expect(fileLevel.contains("修正案:"))
+    }
+
+    @Test func suggestionFenceIsLongerThanBackticksInside() {
+        let body = FindingComment.body(for: finding(suggestion: "```\ncode\n```"))
+        #expect(body.contains("````suggestion\n```\ncode\n```\n````"))
+    }
+}
