@@ -1,0 +1,38 @@
+import Foundation
+
+/// 利用者が 1 件の指摘について下した決定。決定がない指摘は未決
+nonisolated struct FindingDecision: Codable, Equatable, Sendable {
+    enum State: String, Codable, Sendable {
+        /// pending review に積んだ
+        case queued
+        /// レビュー送信済み
+        case submitted
+        /// 投稿しないと決めた
+        case dismissed
+    }
+
+    var state: State
+    /// 決定した時点の指摘のスナップショット (ファイルから消えても、worktree を消しても一覧に出せるように)
+    let finding: Finding
+    var dismissReason: String?
+    /// GitHub に積んだ本文
+    var postedBody: String?
+    var commentID: String?
+    var reviewID: String?
+    var decidedAt: Date
+}
+
+/// レビュー送信時のイベント (GitHub の `PullRequestReviewEvent`)
+nonisolated enum ReviewEvent: String, Codable, Sendable, CaseIterable {
+    case comment = "COMMENT"
+    case approve = "APPROVE"
+    case requestChanges = "REQUEST_CHANGES"
+}
+
+/// 「PR + 置き場所」ごとの決定の記録
+nonisolated struct FindingRecord: Codable, Equatable, Sendable {
+    /// 指摘 ID -> 決定
+    var decisions: [String: FindingDecision] = [:]
+    /// 行動ログに「指摘が出た」を記録済みの指摘 ID (開き直すたびに重ねて記録しないため)
+    var seenIDs: Set<String> = []
+}
