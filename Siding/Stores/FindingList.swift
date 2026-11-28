@@ -1,0 +1,286 @@
+import Foundation
+import Observation
+
+nonisolated enum FindingListError: LocalizedError, Equatable {
+    case staleCommit
+    case noToken
+
+    var errorDescription: String? {
+        switch self {
+        case .staleCommit: "古いコミットへの指摘です。Claude に再確認させてください"
+        case .noToken: "GitHub のトークンが未設定です"
+        }
+    }
+}
+
+/// 「PR + 置き場所」1 つ分の指摘一覧。指摘ファイルを読み、利用者の決定を保存し、pending review に積む
+@Observable
+final class FindingList {
+    enum Problem: Equatable {
+        /// ファイルが JSON として読めない (2 回続けて同じ内容のときだけ出す)
+        case unreadable(String)
+        /// 除いた指摘の理由
+        case invalidEntries([String])
+        /// ファイルを読みに行けない (Pod が止まっているなど)
+        case unreachable(String)
+    }
+
+    let ref: PRRef
+    let location: UUID
+    /// 最後に読めた指摘
+    private(set) var findings: [Finding] = []
+    private(set) var record: FindingRecord
+    private(set) var problem: Problem?
+    /// GitHub に書き込み中の指摘 ID
+    private(set) var busyIDs: Set<String> = []
+
+    private let source: any FindingsSource
+    /// 呼ぶたびにトークンを読み直す (`ReviewSession` と同じ)。nil ならトークンが未設定
+    private let makeAPI: () -> (any PendingReviewAPI)?
+    private let recordURL: URL
+    private let log: ReviewLog
+    private let now: () -> Date
+
+    /// 前回 ingest した内容 (外側の nil はまだ一度も ingest していない)
+    private var lastData: Data??
+    /// 前回の内容から決まる problem (unreachable が解消したときに戻す)
+    private var contentProblem: Problem?
+    /// 前回の内容が壊れた JSON だったときの理由 (同じ内容がもう一度来たら unreadable にする)
+    private var pendingBrokenReason: String?
+    /// このウィンドウで一度でも指摘を読めたか (前回との比較はウィンドウの中だけ)
+    private var hasReadFindings = false
+
+    init(
+        ref: PRRef, location: UUID, source: any FindingsSource, makeAPI: @escaping () -> (any PendingReviewAPI)?,
+        recordURL: URL, log: ReviewLog, now: @escaping () -> Date = Date.init
+    ) {
+        self.ref = ref
+        self.location = location
+        self.source = source
+        self.makeAPI = makeAPI
+        self.recordURL = recordURL
+        self.log = log
+        self.now = now
+        record = FindingRecordStore.load(from: recordURL)
+    }
+
+    // MARK: - Display
+
+    /// 決定のない指摘 (severity → path → line の順)
+    var undecided: [Finding] {
+        findings.filter { record.decisions[$0.id] == nil }.sorted { a, b in
+            if a.severity != b.severity { return a.severity < b.severity }
+            if a.path != b.path { return a.path < b.path }
+            return (a.line ?? 0) < (b.line ?? 0)
+        }
+    }
+
+    /// pending review に積んだものと送信済みのもの
+    var queued: [FindingDecision] {
+        decisions { $0 == .queued || $0 == .submitted }
+    }
+
+    var dismissed: [FindingDecision] {
+        decisions { $0 == .dismissed }
+    }
+
+    private func decisions(where matches: (FindingDecision.State) -> Bool) -> [FindingDecision] {
+        record.decisions.values.filter { matches($0.state) }.sorted {
+            ($0.decidedAt, $0.finding.id) < ($1.decidedAt, $1.finding.id)
+        }
+    }
+
+    func isStale(_ finding: Finding, headSHA: String) -> Bool {
+        guard let commit = finding.commit else { return false }
+        return commit != headSHA
+    }
+
+    // MARK: - Reading
+
+    func ingest(_ data: Data?) {
+        if let lastData, lastData == data {
+            if let reason = pendingBrokenReason {
+                contentProblem = .unreadable(reason)
+                pendingBrokenReason = nil
+            }
+            problem = contentProblem
+            return
+        }
+        lastData = .some(data)
+        pendingBrokenReason = nil
+
+        let result: FindingsParseResult
+        if let data {
+            do throws(FindingsFileError) {
+                result = try FindingsFile.parse(data)
+            } catch {
+                // 書き込み途中を読んだだけかもしれないので、次も同じ内容なら知らせる
+                switch error {
+                case .invalidJSON(let reason): pendingBrokenReason = reason
+                }
+                problem = contentProblem
+                return
+            }
+        } else {
+            result = FindingsParseResult(findings: [], problems: [])
+        }
+
+        logChanges(from: findings, to: result.findings)
+        findings = result.findings
+        hasReadFindings = true
+        contentProblem = result.problems.isEmpty ? nil : .invalidEntries(result.problems)
+        problem = contentProblem
+    }
+
+    private func logChanges(from previous: [Finding], to current: [Finding]) {
+        var seenChanged = false
+        for finding in current where !record.seenIDs.contains(finding.id) {
+            record.seenIDs.insert(finding.id)
+            seenChanged = true
+            append(.findingAdded(finding))
+        }
+        if seenChanged { saveRecord() }
+
+        guard hasReadFindings else { return }
+        let before = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let currentIDs = Set(current.map(\.id))
+        for finding in current {
+            if let old = before[finding.id], old != finding {
+                append(.findingUpdated(before: old, after: finding))
+            }
+        }
+        for old in previous where !currentIDs.contains(old.id) {
+            append(.findingRemoved(id: old.id))
+        }
+    }
+
+    func readFailed(_ error: any Error) {
+        problem = .unreachable(error.localizedDescription)
+    }
+
+    func poll(interval: Duration) async {
+        while !Task.isCancelled {
+            do {
+                ingest(try await source.read())
+            } catch is CancellationError {
+                return
+            } catch {
+                readFailed(error)
+            }
+            do {
+                try await Task.sleep(for: interval)
+            } catch {
+                return
+            }
+        }
+    }
+
+    // MARK: - Decisions
+
+    func dismiss(_ id: String, reason: String?) {
+        guard !busyIDs.contains(id), record.decisions[id] == nil,
+              let finding = findings.first(where: { $0.id == id })
+        else { return }
+        record.decisions[id] = FindingDecision(
+            state: .dismissed, finding: finding, dismissReason: reason, postedBody: nil, commentID: nil,
+            reviewID: nil, decidedAt: now())
+        saveRecord()
+        append(.findingDecided(finding, state: .dismissed, reason: reason))
+    }
+
+    /// 見送りと積んだものを未決に戻す。送信済みは何もしない
+    func undo(_ id: String) async throws {
+        guard !busyIDs.contains(id), let decision = record.decisions[id] else { return }
+        switch decision.state {
+        case .submitted:
+            return
+        case .dismissed:
+            break
+        case .queued:
+            guard let api = makeAPI() else { throw FindingListError.noToken }
+            busyIDs.insert(id)
+            defer { busyIDs.remove(id) }
+            if let commentID = decision.commentID {
+                try await api.deleteComment(id: commentID)
+            }
+        }
+        record.decisions[id] = nil
+        saveRecord()
+        append(.findingUndone(id: id, from: decision.state, reason: "user"))
+    }
+
+    func queue(_ id: String, body: String, headSHA: String) async throws {
+        guard !busyIDs.contains(id), record.decisions[id] == nil,
+              let finding = findings.first(where: { $0.id == id })
+        else { return }
+        if isStale(finding, headSHA: headSHA) { throw FindingListError.staleCommit }
+        guard let api = makeAPI() else { throw FindingListError.noToken }
+        busyIDs.insert(id)
+        defer { busyIDs.remove(id) }
+
+        let state = try await api.pendingReviewState(ref)
+        // 既存の pending review が別のコミットに付いていても止めない (README の TODO)
+        let review: PendingReview
+        if let existing = state.review {
+            review = existing
+        } else {
+            review = try await api.createPendingReview(pullRequestID: state.pullRequestID, commitOID: headSHA)
+        }
+        let comment = NewReviewComment(
+            path: finding.path, body: body, line: finding.line, startLine: finding.startLine, side: finding.side)
+        let commentID = try await api.addThread(reviewID: review.id, comment: comment)
+
+        record.decisions[id] = FindingDecision(
+            state: .queued, finding: finding, dismissReason: nil, postedBody: body, commentID: commentID,
+            reviewID: review.id, decidedAt: now())
+        saveRecord()
+        append(.findingDecided(finding, state: .queued, reason: nil))
+        let original = FindingComment.body(for: finding)
+        if body != original {
+            append(.findingEdited(id: id, before: original, after: body))
+        }
+    }
+
+    func submit(event: ReviewEvent, body: String) async throws {
+        guard let api = makeAPI() else { throw FindingListError.noToken }
+        let state = try await api.pendingReviewState(ref)
+        try await api.submit(state, event: event, body: body)
+
+        let queuedIDs = record.decisions.filter { $0.value.state == .queued }.keys.sorted()
+        for id in queuedIDs {
+            record.decisions[id]?.state = .submitted
+        }
+        saveRecord()
+        append(.reviewSubmitted(event: event, body: body, queuedIDs: queuedIDs))
+    }
+
+    /// GitHub のスレッドに合わせて `.queued` の決定を直す。GitHub には書き込まない
+    func reconcile(threads: [ReviewThread]) {
+        let comments = Dictionary(
+            threads.flatMap(\.comments).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var changed = false
+        for (id, decision) in record.decisions where decision.state == .queued && !busyIDs.contains(id) {
+            if let commentID = decision.commentID, let comment = comments[commentID] {
+                if !comment.isPending {
+                    record.decisions[id]?.state = .submitted
+                    changed = true
+                }
+            } else {
+                record.decisions[id] = nil
+                changed = true
+                append(.findingUndone(id: id, from: .queued, reason: "missing-on-github"))
+            }
+        }
+        if changed { saveRecord() }
+    }
+
+    // MARK: - Private
+
+    private func saveRecord() {
+        FindingRecordStore.save(record, to: recordURL)
+    }
+
+    private func append(_ event: ReviewLogEvent) {
+        log.append(event, ref: ref, location: location, at: now())
+    }
+}

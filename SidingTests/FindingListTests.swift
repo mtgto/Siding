@@ -1,0 +1,371 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import Siding
+
+/// 呼ばれた引数を記録する PendingReviewAPI
+final class FakePendingReviewAPI: PendingReviewAPI {
+    enum Call: Equatable {
+        case state
+        case create(pullRequestID: String, commitOID: String)
+        case addThread(reviewID: String, comment: NewReviewComment)
+        case delete(id: String)
+        case submit(PendingReviewState, event: ReviewEvent, body: String)
+    }
+
+    let state: PendingReviewState
+    let addThreadError: GitHubError?
+    private let received = Mutex<[Call]>([])
+
+    init(state: PendingReviewState, addThreadError: GitHubError? = nil) {
+        self.state = state
+        self.addThreadError = addThreadError
+    }
+
+    var calls: [Call] { received.withLock { $0 } }
+
+    func pendingReviewState(_ ref: PRRef) async throws -> PendingReviewState {
+        received.withLock { $0.append(.state) }
+        return state
+    }
+
+    func createPendingReview(pullRequestID: String, commitOID: String) async throws -> PendingReview {
+        received.withLock { $0.append(.create(pullRequestID: pullRequestID, commitOID: commitOID)) }
+        return PendingReview(id: "R-new", commitOID: commitOID, commentCount: 0)
+    }
+
+    func addThread(reviewID: String, comment: NewReviewComment) async throws -> String {
+        received.withLock { $0.append(.addThread(reviewID: reviewID, comment: comment)) }
+        if let addThreadError { throw addThreadError }
+        return "C-\(comment.path)"
+    }
+
+    func deleteComment(id: String) async throws {
+        received.withLock { $0.append(.delete(id: id)) }
+    }
+
+    func submit(_ state: PendingReviewState, event: ReviewEvent, body: String) async throws {
+        received.withLock { $0.append(.submit(state, event: event, body: body)) }
+    }
+}
+
+nonisolated struct EmptyFindingsSource: FindingsSource {
+    func read() async throws -> Data? { nil }
+}
+
+struct FindingListTests {
+    private let ref = PRRef(owner: "octo", name: "app", number: 12)
+    private let location = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
+    private let head = "head0000"
+    private let dir = URL.temporaryDirectory.appending(path: "siding-test-\(UUID().uuidString)")
+
+    private var recordURL: URL { dir.appending(path: "record.json") }
+    private var log: ReviewLog { ReviewLog(url: dir.appending(path: "review-log.jsonl")) }
+
+    private func list(api: FakePendingReviewAPI? = nil) -> FindingList {
+        FindingList(
+            ref: ref, location: location, source: EmptyFindingsSource(), makeAPI: { api },
+            recordURL: recordURL, log: log, now: { Date(timeIntervalSince1970: 0) })
+    }
+
+    private func entry(
+        _ id: String, severity: String = "must", path: String = "a.swift", line: Int? = 10,
+        commit: String? = nil, body: String = "本文", suggestion: String? = nil
+    ) -> [String: Any] {
+        var dict: [String: Any] = ["id": id, "severity": severity, "path": path, "title": "T-\(id)", "body": body]
+        if let line { dict["line"] = line }
+        if let commit { dict["commit"] = commit }
+        if let suggestion { dict["suggestion"] = suggestion }
+        return dict
+    }
+
+    private func file(_ entries: [[String: Any]]) -> Data {
+        try! JSONSerialization.data(withJSONObject: ["findings": entries], options: [.sortedKeys])
+    }
+
+    private func logTypes() -> [String] {
+        guard let text = try? String(contentsOf: log.url, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").compactMap {
+            (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["type"] as? String
+        }
+    }
+
+    private func logRows(_ type: String) -> [[String: Any]] {
+        guard let text = try? String(contentsOf: log.url, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").compactMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }.filter { $0["type"] as? String == type }
+    }
+
+    private func withReview() -> FakePendingReviewAPI {
+        FakePendingReviewAPI(state: PendingReviewState(
+            pullRequestID: "PR1", review: PendingReview(id: "R1", commitOID: "other", commentCount: 2)))
+    }
+
+    private func thread(commentID: String, isPending: Bool) -> ReviewThread {
+        ReviewThread(
+            id: "T-\(commentID)", path: "a.swift", line: 1, originalLine: 1, diffSide: .right, isResolved: false,
+            isOutdated: false, comments: [ReviewComment(
+                id: commentID, authorLogin: "me", bodyHTML: "", createdAt: Date(timeIntervalSince1970: 0),
+                url: URL(string: "https://example.com")!, isPending: isPending)])
+    }
+
+    // MARK: - Reading
+
+    @Test func ingestShowsUndecidedSortedBySeverity() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        list.ingest(file([
+            entry("f1", severity: "nits"),
+            entry("f2", severity: "must", path: "b.swift"),
+            entry("f3", severity: "ask"),
+            entry("f4", severity: "must", path: "a.swift", line: 20),
+            entry("f5", severity: "must", path: "a.swift", line: 5),
+            ["id": "bad"],
+        ]))
+        #expect(list.undecided.map(\.id) == ["f5", "f4", "f2", "f3", "f1"])
+        guard case .invalidEntries(let problems) = list.problem else {
+            Issue.record("expected invalidEntries, got \(String(describing: list.problem))")
+            return
+        }
+        #expect(problems.count == 1)
+    }
+
+    @Test func transientBrokenFileIsNotReported() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        list.ingest(file([entry("f1")]))
+        let broken = Data("{\"findings\": [".utf8)
+        list.ingest(broken)
+        #expect(list.problem == nil)
+        #expect(list.findings.map(\.id) == ["f1"])
+        list.ingest(broken)
+        guard case .unreadable = list.problem else {
+            Issue.record("expected unreadable, got \(String(describing: list.problem))")
+            return
+        }
+        #expect(list.findings.map(\.id) == ["f1"])
+        list.ingest(file([entry("f2")]))
+        #expect(list.problem == nil)
+        #expect(list.findings.map(\.id) == ["f2"])
+    }
+
+    @Test func missingFileClearsFindings() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        list.ingest(file([entry("f1")]))
+        list.ingest(nil)
+        #expect(list.findings.isEmpty)
+        #expect(list.problem == nil)
+    }
+
+    @Test func unreachableKeepsLastFindings() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        let data = file([entry("f1")])
+        list.ingest(data)
+        list.readFailed(GitHubError.invalidResponse)
+        guard case .unreachable = list.problem else {
+            Issue.record("expected unreachable, got \(String(describing: list.problem))")
+            return
+        }
+        #expect(list.findings.map(\.id) == ["f1"])
+        // 同じ内容がまた読めたら解消する
+        list.ingest(data)
+        #expect(list.problem == nil)
+    }
+
+    @Test func newFindingIsLoggedOnceAcrossReopen() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let data = file([entry("f1"), entry("f2")])
+        list().ingest(data)
+        let reopened = list()
+        reopened.ingest(data)
+        reopened.ingest(data)
+        #expect(logTypes().filter { $0 == "finding_added" }.count == 2)
+        #expect(logRows("finding_added").compactMap { ($0["finding"] as? [String: Any])?["id"] as? String } == ["f1", "f2"])
+        #expect(!logTypes().contains("finding_removed"))
+        #expect(reopened.record.seenIDs == ["f1", "f2"])
+    }
+
+    @Test func updatedSuggestionIsLogged() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        list.ingest(file([entry("f1"), entry("f2")]))
+        list.ingest(file([entry("f1", suggestion: "fixed()")]))
+        #expect(logTypes() == ["finding_added", "finding_added", "finding_updated", "finding_removed"])
+        let updated = try! #require(logRows("finding_updated").first)
+        #expect((updated["after"] as? [String: Any])?["suggestion"] as? String == "fixed()")
+        #expect(logRows("finding_removed").first?["id"] as? String == "f2")
+    }
+
+    // MARK: - Queue
+
+    @Test func queuePostsToExistingPendingReview() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1", line: 12, commit: head, suggestion: "x()")]))
+        let finding = try #require(list.findings.first)
+        let body = FindingComment.body(for: finding)
+        try await list.queue("f1", body: body, headSHA: head)
+        #expect(api.calls == [
+            .state,
+            .addThread(reviewID: "R1", comment: NewReviewComment(path: "a.swift", body: body, line: 12, startLine: nil, side: .right)),
+        ])
+        #expect(list.undecided.isEmpty)
+        let decision = try #require(list.queued.first)
+        #expect(decision.state == .queued)
+        #expect(decision.commentID == "C-a.swift")
+        #expect(decision.reviewID == "R1")
+        #expect(decision.postedBody == body)
+        #expect(FindingRecordStore.load(from: recordURL).decisions["f1"]?.state == .queued)
+        #expect(logTypes().contains("finding_decided"))
+        #expect(!logTypes().contains("finding_edited"))
+        #expect(list.busyIDs.isEmpty)
+    }
+
+    @Test func queueCreatesPendingReviewOnHead() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = FakePendingReviewAPI(state: PendingReviewState(pullRequestID: "PR1", review: nil))
+        let list = list(api: api)
+        list.ingest(file([entry("f1")]))
+        try await list.queue("f1", body: "b", headSHA: head)
+        #expect(api.calls.prefix(2) == [.state, .create(pullRequestID: "PR1", commitOID: head)])
+        guard case .addThread(let reviewID, _) = api.calls.last else {
+            Issue.record("expected addThread")
+            return
+        }
+        #expect(reviewID == "R-new")
+        #expect(list.queued.first?.reviewID == "R-new")
+    }
+
+    @Test func queueFailureKeepsFindingUndecided() async {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = FakePendingReviewAPI(
+            state: PendingReviewState(pullRequestID: "PR1", review: PendingReview(id: "R1", commitOID: head, commentCount: 0)),
+            addThreadError: .graphQL(messages: ["nope"]))
+        let list = list(api: api)
+        list.ingest(file([entry("f1")]))
+        await #expect(throws: GitHubError.self) { try await list.queue("f1", body: "b", headSHA: head) }
+        #expect(list.undecided.map(\.id) == ["f1"])
+        #expect(list.record.decisions.isEmpty)
+        #expect(!logTypes().contains("finding_decided"))
+        #expect(list.busyIDs.isEmpty)
+    }
+
+    @Test func staleFindingIsNotQueued() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1", commit: "old")]))
+        let finding = try #require(list.findings.first)
+        #expect(list.isStale(finding, headSHA: head))
+        await #expect(throws: FindingListError.self) { try await list.queue("f1", body: "b", headSHA: head) }
+        #expect(api.calls.isEmpty)
+        #expect(list.undecided.map(\.id) == ["f1"])
+    }
+
+    @Test func queueWithoutTokenThrows() async {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list(api: nil)
+        list.ingest(file([entry("f1")]))
+        await #expect(throws: FindingListError.self) { try await list.queue("f1", body: "b", headSHA: head) }
+        #expect(list.undecided.map(\.id) == ["f1"])
+    }
+
+    @Test func editedBodyIsLogged() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list(api: withReview())
+        list.ingest(file([entry("f1")]))
+        let original = FindingComment.body(for: try #require(list.findings.first))
+        try await list.queue("f1", body: "書き直した", headSHA: head)
+        let edited = try #require(logRows("finding_edited").first)
+        #expect(edited["id"] as? String == "f1")
+        #expect(edited["before"] as? String == original)
+        #expect(edited["after"] as? String == "書き直した")
+    }
+
+    @Test func queuedFindingSurvivesRemovalFromFile() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list(api: withReview())
+        list.ingest(file([entry("f1")]))
+        try await list.queue("f1", body: "b", headSHA: head)
+        list.ingest(file([]))
+        #expect(list.findings.isEmpty)
+        #expect(list.queued.map(\.finding.id) == ["f1"])
+    }
+
+    // MARK: - Undo / dismiss / submit / reconcile
+
+    @Test func dismissAndUndoAreLocal() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1")]))
+        list.dismiss("f1", reason: "不要")
+        #expect(list.dismissed.first?.dismissReason == "不要")
+        #expect(list.undecided.isEmpty)
+        try await list.undo("f1")
+        #expect(list.undecided.map(\.id) == ["f1"])
+        #expect(api.calls.isEmpty)
+        #expect(logTypes().suffix(2) == ["finding_decided", "finding_undone"])
+    }
+
+    @Test func undoQueuedDeletesPendingComment() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1")]))
+        try await list.queue("f1", body: "b", headSHA: head)
+        try await list.undo("f1")
+        #expect(api.calls.last == .delete(id: "C-a.swift"))
+        #expect(list.queued.isEmpty)
+        #expect(list.undecided.map(\.id) == ["f1"])
+        #expect(FindingRecordStore.load(from: recordURL).decisions.isEmpty)
+        #expect(logRows("finding_undone").first?["from"] as? String == "queued")
+    }
+
+    @Test func submitMarksQueuedAsSubmitted() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1"), entry("f2", path: "b.swift"), entry("f3")]))
+        try await list.queue("f1", body: "b1", headSHA: head)
+        try await list.queue("f2", body: "b2", headSHA: head)
+        list.dismiss("f3", reason: nil)
+        try await list.submit(event: .comment, body: "まとめ")
+        #expect(api.calls.last == .submit(api.state, event: .comment, body: "まとめ"))
+        #expect(list.queued.map(\.state) == [.submitted, .submitted])
+        #expect(list.dismissed.map(\.finding.id) == ["f3"])
+        let row = try #require(logRows("review_submitted").first)
+        #expect(row["queued_ids"] as? [String] == ["f1", "f2"])
+        #expect(row["event"] as? String == "COMMENT")
+        // 送信済みは取り消さない
+        let callCount = api.calls.count
+        try await list.undo("f1")
+        #expect(api.calls.count == callCount)
+        #expect(list.record.decisions["f1"]?.state == .submitted)
+    }
+
+    @Test func reconcileMarksSubmittedAndDropsMissing() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1", path: "a.swift"), entry("f2", path: "b.swift"), entry("f3", path: "c.swift")]))
+        for id in ["f1", "f2", "f3"] {
+            try await list.queue(id, body: "b", headSHA: head)
+        }
+        let callCount = api.calls.count
+        list.reconcile(threads: [thread(commentID: "C-a.swift", isPending: false), thread(commentID: "C-b.swift", isPending: true)])
+        #expect(api.calls.count == callCount)
+        #expect(list.record.decisions["f1"]?.state == .submitted)
+        #expect(list.record.decisions["f2"]?.state == .queued)
+        #expect(list.record.decisions["f3"] == nil)
+        #expect(list.undecided.map(\.id) == ["f3"])
+        let undone = try #require(logRows("finding_undone").first)
+        #expect(undone["id"] as? String == "f3")
+        #expect(undone["reason"] as? String == "missing-on-github")
+        #expect(FindingRecordStore.load(from: recordURL) == list.record)
+    }
+}
