@@ -69,7 +69,8 @@ struct ClaudeLauncherTests {
 
     @Test func terminalArgvChangesToWorktree() {
         let argv = ClaudeLauncher.terminalArgv(config: config, ref: ref, script: "exec claude")
-        #expect(argv == ["/bin/sh", "-lc", "cd '/siding work/octo/app/pr-12/worktree' && exec claude"])
+        // TERM などは手元の kubectl に付けてもコンテナの中には届かないので、スクリプトで設定する
+        #expect(argv == ["/bin/sh", "-lc", "export TERM=xterm-256color COLORTERM=truecolor; cd '/siding work/octo/app/pr-12/worktree' && exec claude"])
         var k8s = config
         k8s.location = .kubernetes(context: "c", namespace: "n", pod: "p-0", container: nil)
         #expect(ClaudeLauncher.terminalArgv(config: k8s, ref: ref, script: "exec claude").contains("-it"))

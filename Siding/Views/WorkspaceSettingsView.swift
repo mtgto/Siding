@@ -194,7 +194,7 @@ private struct WorkspaceConfigEditor: View {
                 case .custom:
                     TextField("前置きコマンド", text: $draft.prefix, prompt: Text("container exec -i siding-spike"))
                         .font(.body.monospaced())
-                    Text("この後ろに `sh -lc <スクリプト>` を付けて実行します。ターミナル用には `-it` を付けてください (例: `container exec -it siding-spike`)。")
+                    Text("この後ろに `sh -lc <スクリプト>` を付けて実行します。ターミナル用に `-it` を付けてください (例: `container exec -it siding-spike`)。worktree の準備など TTY のいらない実行では `-t` を外します。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

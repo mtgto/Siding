@@ -64,10 +64,11 @@ nonisolated enum ClaudeLauncher {
         return words.joined(separator: " ")
     }
 
-    /// ターミナルで実行する argv。worktree に移動してからスクリプトを実行する
+    /// ターミナルで実行する argv。worktree に移動してからスクリプトを実行する。
+    /// TERM などは手元の kubectl / container のプロセスに付けてもコンテナの中には届かないので、スクリプトで設定する
     static func terminalArgv(config: WorkspaceConfig, ref: PRRef, script: String) -> [String] {
         Executor(location: config.location).argv(
-            script: "cd \(ShellQuote.quote(config.worktreePath(ref))) && " + script,
+            script: "export TERM=xterm-256color COLORTERM=truecolor; cd \(ShellQuote.quote(config.worktreePath(ref))) && " + script,
             interactive: true
         )
     }

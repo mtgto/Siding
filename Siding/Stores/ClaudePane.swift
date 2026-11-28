@@ -33,7 +33,8 @@ final class ClaudePane {
     static let resumeFailureWindow: TimeInterval = 5
 
     let ref: PRRef
-    let detail: PRDetail
+    /// 再読み込みで新しくなる。次に起動するときに使う
+    private(set) var detail: PRDetail
     let config: WorkspaceConfig?
     private(set) var state: State
     /// 実行中に知らせたいこと (worktree を head に進められなかったなど)
@@ -50,7 +51,10 @@ final class ClaudePane {
     @ObservationIgnored private let makeTerminal: (TerminalLaunch, ClaudePane) -> any ClaudeTerminal
     @ObservationIgnored private var launchedAt: Date?
     @ObservationIgnored private var launchedWithResume = false
-    @ObservationIgnored private var isStarting = false
+    /// start() のたびに増やす。後から始まった起動があれば、古い起動は途中でやめる
+    @ObservationIgnored private var generation = 0
+    /// begin() で始めた起動。ビューのライフサイクル (再読み込みでの作り直しなど) でキャンセルされないように pane が持つ
+    @ObservationIgnored private var startTask: Task<Void, Never>?
 
     /// - Parameters:
     ///   - environment: 子プロセスの環境変数。nil ならログインシェルのもの
@@ -80,9 +84,12 @@ final class ClaudePane {
             state = .notConfigured
             return
         }
-        guard !isStarting else { return }
-        isStarting = true
-        defer { isStarting = false }
+        // 始まる前に stop() されていたら何もしない
+        guard !Task.isCancelled else { return }
+        generation += 1
+        let mine = generation
+        /// stop() や後から始まった起動に追い越されていないか
+        func isCurrent() -> Bool { !Task.isCancelled && generation == mine }
 
         stopTerminal()
         state = .preparing
@@ -95,11 +102,15 @@ final class ClaudePane {
             // Claude が修正案を試している途中などなので、worktree は消さずにそのまま起動する
             notice = WorktreeError.dirty.localizedDescription
         } catch {
-            state = .failed(error.localizedDescription)
+            // stop() で止められた場合は、stop() が決めた状態のままにする
+            if isCurrent() { state = .failed(error.localizedDescription) }
             return
         }
+        guard isCurrent() else { return }
 
         var env = await ProcessRunner.resolvedEnvironment(environment)
+        // ウィンドウを閉じた後に起動して、同じセッションの claude が 2 つ動かないようにする
+        guard isCurrent() else { return }
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         env["LANG"] = env["LANG"] ?? "ja_JP.UTF-8"
@@ -123,16 +134,34 @@ final class ClaudePane {
         state = .running
     }
 
+    /// PR を読み込み直したときに呼ぶ。動いているセッションはそのままで、次の起動 (再接続) から新しい head を使う
+    func update(detail: PRDetail) {
+        self.detail = detail
+    }
+
+    /// 呼び出し側のタスクとは別に起動する (ビューの .task がキャンセルされても準備を中断しない)
+    func begin() {
+        startTask?.cancel()
+        startTask = Task { await start() }
+    }
+
+    /// begin() で始めた起動が終わるまで待つ (テスト用)
+    func waitForStart() async {
+        await startTask?.value
+    }
+
     /// 切断されたあとに同じセッションに戻る
     func reconnect() async {
-        await start()
+        begin()
+        await waitForStart()
     }
 
     /// `--resume` できなかったときに、新しいセッションで起動し直す
     func startNewSession() async {
         stopTerminal()
         sessions.reset(ref)
-        await start()
+        begin()
+        await waitForStart()
     }
 
     /// ターミナルのプロセスが終了した。終了させた古いターミナルからの通知は無視する
@@ -156,9 +185,17 @@ final class ClaudePane {
         terminal?.send(text)
     }
 
-    /// ウィンドウを閉じたときに呼ぶ
+    /// ウィンドウを閉じたときに呼ぶ。起動の途中なら中断する。
+    /// ウィンドウを閉じる以外の経路で呼ばれても戻れるように、「再接続」が出る状態にする
     func stop() {
+        generation += 1
+        startTask?.cancel()
+        startTask = nil
         stopTerminal()
+        switch state {
+        case .preparing, .running: state = .exited(nil)
+        case .notConfigured, .exited, .failed: break
+        }
     }
 
     private func stopTerminal() {

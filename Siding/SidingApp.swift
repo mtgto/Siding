@@ -2,7 +2,13 @@ import SwiftUI
 
 @main
 struct SidingApp: App {
-    @State private var store = PullRequestStore()
+    @State private var store: PullRequestStore
+
+    init() {
+        // PullRequestStore がアーカイブや設定を読む前に、サンドボックスだったころのデータを持ってくる
+        SandboxMigration.migrateIfNeeded()
+        _store = State(initialValue: PullRequestStore())
+    }
 
     var body: some Scene {
         Window("Siding", id: "main") {

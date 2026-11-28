@@ -21,7 +21,8 @@ struct ReviewWindow: View {
     private var options: DiffViewOptions { DiffViewOptions(diffStyle: diffStyle, expandAll: expandAll) }
 
     var body: some View {
-        content
+        // 読み込み中 ↔ 読み込み済みの切り替えで onDisappear が呼ばれないように、安定したコンテナで包む
+        ZStack { content }
             // LocalizedStringKey で補間すると PR 番号が "1,234" のように桁区切りされるので Text(verbatim:) にする
             .navigationTitle(Text(verbatim: session?.detail.map { "\($0.title) #\(ref.number)" } ?? "\(ref.repository)#\(ref.number)"))
             .navigationSubtitle(ref.repository)
@@ -41,8 +42,9 @@ struct ReviewWindow: View {
         workspaceConfigs.config(for: ref.repository)
     }
 
-    /// 置き場所の設定があれば Claude のペインを作って起動する。設定が変わったら作り直す
-    private func updateClaude(_ session: ReviewSession) async {
+    /// 置き場所の設定があれば Claude のペインを作って起動する。設定が変わったら作り直す。
+    /// 起動は pane が持つタスクで行うので、再読み込みでこのビューが作り直されても中断されない
+    private func updateClaude(_ session: ReviewSession) {
         let config = workspaceConfig
         if let claude, claude.config == config { return }
         claude?.stop()
@@ -52,7 +54,7 @@ struct ReviewWindow: View {
         }
         let pane = ClaudePane(ref: ref, detail: detail, config: config)
         claude = pane
-        await pane.start()
+        pane.begin()
     }
 
     @ViewBuilder
@@ -98,7 +100,7 @@ struct ReviewWindow: View {
                 }
             }
         }
-        .task(id: workspaceConfig) { await updateClaude(session) }
+        .task(id: workspaceConfig) { updateClaude(session) }
         .toolbar { toolbar(session) }
         .sheet(isPresented: $isQuickOpenPresented) {
             if let quickOpenIndex {
@@ -150,6 +152,8 @@ struct ReviewWindow: View {
 
     private func load(_ session: ReviewSession) async {
         await session.load()
+        // 動いているセッションはそのままにして、次の再接続で新しい head に worktree を進める
+        if let detail = session.detail { claude?.update(detail: detail) }
         quickOpenIndex = FuzzyIndex([QuickOpenView.overviewCandidate] + session.files.map(\.path))
         if session.state == .loaded {
             await show(session.selection, in: session)

@@ -46,6 +46,15 @@ struct ExecutorTests {
         ])
     }
 
+    @Test func customPrefixDropsTTYWhenNotInteractive() {
+        // 利用者はターミナル用に -it を書く。準備などの TTY なしの実行では -t を外す
+        let executor = Executor(location: .custom(prefix: "container exec -it siding-spike"))
+        #expect(executor.argv(script: "ls", interactive: false) == ["container", "exec", "-i", "siding-spike", "sh", "-lc", "ls"])
+        #expect(executor.argv(script: "ls", interactive: true) == ["container", "exec", "-it", "siding-spike", "sh", "-lc", "ls"])
+        let other = Executor(location: .custom(prefix: "docker exec -ti -t --tty -e A=1 c"))
+        #expect(other.argv(script: "ls", interactive: false) == ["docker", "exec", "-i", "-e", "A=1", "c", "sh", "-lc", "ls"])
+    }
+
     @Test func processRunnerCapturesStatusAndOutput() async throws {
         let result = try await runner.run(["/bin/sh", "-lc", "echo out; echo err >&2; exit 3"])
         #expect(result == CommandResult(status: 3, stdout: "out\n", stderr: "err\n"))

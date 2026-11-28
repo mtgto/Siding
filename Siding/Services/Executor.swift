@@ -15,8 +15,18 @@ nonisolated struct Executor: Sendable {
             if let container { argv += ["-c", container] }
             return argv + ["--", "sh", "-lc", script]
         case .custom(let prefix):
-            // 前置きは利用者が書いた信頼できる値なので、空白で分けるだけにする。-it も利用者が書く
-            let words = prefix.split(whereSeparator: \.isWhitespace).map(String.init)
+            // 前置きは利用者が書いた信頼できる値なので、空白で分けるだけにする。-it は利用者がターミナル用に書く。
+            // TTY なしで実行するとき (worktree の準備など) は、TTY を要求すると失敗したり出力に CR が混ざったりするので -t を外す
+            var words = prefix.split(whereSeparator: \.isWhitespace).map(String.init)
+            if !interactive {
+                words = words.compactMap { word in
+                    switch word {
+                    case "-it", "-ti": "-i"
+                    case "-t", "--tty": nil
+                    default: word
+                    }
+                }
+            }
             return words + ["sh", "-lc", script]
         }
     }

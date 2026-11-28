@@ -37,10 +37,12 @@ struct ClaudePaneTests {
         var terminals: [FakeTerminal] = []
         var now = Date(timeIntervalSince1970: 1000)
         let sessions: ClaudeSessionStore
+        let runner: any CommandRunner
         let pane: ClaudePane
 
         init(ref: PRRef, detail: PRDetail, config: WorkspaceConfig?, runner: any CommandRunner, sessions: ClaudeSessionStore) {
             self.sessions = sessions
+            self.runner = runner
             var terminals: (FakeTerminal) -> Void = { _ in }
             var clock: () -> Date = { Date() }
             pane = ClaudePane(
@@ -57,6 +59,10 @@ struct ClaudePaneTests {
             terminals = { [unowned self] in self.terminals.append($0) }
             clock = { [unowned self] in self.now }
         }
+    }
+
+    private func harness(config: WorkspaceConfig?, runner: any CommandRunner, sessions: ClaudeSessionStore? = nil) -> Harness {
+        Harness(ref: ref, detail: detail, config: config, runner: runner, sessions: sessions ?? makeSessions())
     }
 
     private func harness(config: WorkspaceConfig?, stdout: String = "created\n", status: Int32 = 0, stderr: String = "", sessions: ClaudeSessionStore? = nil) -> Harness {
@@ -82,7 +88,7 @@ struct ClaudePaneTests {
         #expect(launch.executable == "/bin/sh")
         #expect(launch.args.first == "-lc")
         let script = try #require(launch.args.last)
-        #expect(script.hasPrefix("cd '/w/octo/app/pr-12/worktree' && exec claude --session-id"))
+        #expect(script.contains("cd '/w/octo/app/pr-12/worktree' && exec claude --session-id"))
         #expect(script.contains("https://github.com/octo/app/pull/12 をレビューして"))
         #expect(launch.environment["PATH"] == "/usr/bin:/bin")
         #expect(launch.environment["TERM"] == "xterm-256color")
@@ -190,5 +196,62 @@ struct ClaudePaneTests {
         let terminal = try #require(h.terminals.first)
         #expect(terminal.sent == ["hello\r"])
         #expect(terminal.terminated)
+    }
+
+    @Test func stopShowsReconnect() async {
+        let h = harness(config: config)
+        await h.pane.start()
+        h.pane.stop()
+        // どの経路で止まっても「再接続」が出る状態にする
+        #expect(h.pane.state == .exited(nil))
+        #expect(h.pane.terminal == nil)
+    }
+
+    @Test func reconnectUsesLatestHead() async throws {
+        let runner = FakeRunner(stdout: "up-to-date\n")
+        let h = harness(config: config, runner: runner)
+        await h.pane.start()
+        let newer = PRDetail(
+            title: "T", bodyHTML: "", authorLogin: nil, htmlURL: detail.htmlURL,
+            baseRef: "main", headRef: "topic", baseSHA: "aaa", headSHA: "ccc", isDraft: false
+        )
+        h.pane.update(detail: newer)
+        await h.pane.reconnect()
+        let script = try #require(runner.calls.last?.last)
+        #expect(script.contains("'ccc'"))
+        #expect(!script.contains("'bbb'"))
+    }
+
+    @Test func beginIsNotCancelledWithCaller() async {
+        let h = harness(config: config, runner: SlowRunner(stdout: "created\n"))
+        let caller = Task { h.pane.begin() }
+        await caller.value
+        caller.cancel()
+        await h.pane.waitForStart()
+        #expect(h.pane.state == .running)
+        #expect(h.terminals.count == 1)
+    }
+
+    @Test func stopWhilePreparingLaunchesNothing() async {
+        let h = harness(config: config, runner: SlowRunner(stdout: "created\n"))
+        h.pane.begin()
+        h.pane.stop()
+        await h.pane.waitForStart()
+        #expect(h.terminals.isEmpty)
+        #expect(h.pane.state == .exited(nil))
+    }
+}
+
+/// 少し待ってから決まった結果を返す。キャンセルされても結果は返す (プロセスが終わるまでの隙間を再現する)
+final class SlowRunner: CommandRunner {
+    let result: CommandResult
+
+    init(stdout: String) {
+        result = CommandResult(status: 0, stdout: stdout, stderr: "")
+    }
+
+    func run(_ argv: [String]) async throws -> CommandResult {
+        try? await Task.sleep(for: .milliseconds(100))
+        return result
     }
 }
