@@ -268,26 +268,37 @@ final class Flag {
 
 /// release() されるまで返らない。キャンセルされても返らない (プロセスが止まらない隙間を再現する)
 final class GatedRunner: CommandRunner {
-    private var continuation: CheckedContinuation<Void, Never>?
-    private var started = false
-    private var released = false
+    private struct State {
+        var continuation: CheckedContinuation<Void, Never>?
+        var started = false
+        var released = false
+    }
+    private let state = Mutex(State())
 
     func run(_ argv: [String]) async throws -> CommandResult {
-        started = true
-        if !released {
-            await withCheckedContinuation { continuation = $0 }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let resumeNow = state.withLock { state -> Bool in
+                state.started = true
+                if state.released { return true }
+                state.continuation = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
         }
         return CommandResult(status: 0, stdout: "created\n", stderr: "")
     }
 
     func waitUntilStarted() async {
-        while !started { try? await Task.sleep(for: .milliseconds(10)) }
+        while !state.withLock({ $0.started }) { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
     func release() {
-        released = true
+        let continuation = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.released = true
+            defer { state.continuation = nil }
+            return state.continuation
+        }
         continuation?.resume()
-        continuation = nil
     }
 }
 
