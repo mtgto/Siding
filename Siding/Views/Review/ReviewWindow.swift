@@ -19,6 +19,19 @@ struct ReviewWindow: View {
     @AppStorage(SettingsView.selectedTabKey) private var settingsTab = SettingsView.Tab.general
     @AppStorage("ReviewDiffStyle") private var diffStyle = "unified"
     @AppStorage("ReviewExpandAll") private var expandAll = false
+    @AppStorage("ReviewShowsFindings") private var showsFindings = true
+    /// 置き場所の指摘一覧。置き場所が決まるまでは nil
+    @State private var findingList: FindingList?
+    @State private var selectedFinding: String?
+    /// 別のファイルの指摘を選んだときに、そのファイルを描いたあとでスクロールする行
+    @State private var pendingReveal: (path: String, line: LineRef)?
+    /// 差分を表示しているファイルと、そこに描いた指摘のマーカー
+    @State private var displayedPath: String?
+    @State private var shownMarkers: [FindingPayload] = []
+    /// 最後に読み込みが成功したときにスレッドを取りに行った時刻 (reconcile に渡す)
+    @State private var threadsFetchedAt: Date?
+    @State private var hasLoggedWindowOpened = false
+    @State private var isSubmitPresented = false
 
     private var options: DiffViewOptions { DiffViewOptions(diffStyle: diffStyle, expandAll: expandAll) }
 
@@ -35,6 +48,14 @@ struct ReviewWindow: View {
                 let session = ReviewSession(ref: ref) { KeychainStore.loadToken().map { ReviewClient(token: $0) } }
                 self.session = session
                 await load(session)
+            }
+            // 指摘ファイルを読み続ける。ウィンドウを閉じるか置き場所が変わればタスクごと止まる
+            .task(id: workspaceConfig) { await watchFindings(workspaceConfig) }
+            .onAppear {
+                web.onFindingClicked = { id in
+                    showsFindings = true
+                    selectedFinding = id
+                }
             }
             // ウィンドウを閉じたら claude のプロセスを終了する
             .onDisappear { claude?.stop() }
@@ -132,8 +153,32 @@ struct ReviewWindow: View {
                 }
             }
         }
+        .inspector(isPresented: $showsFindings) {
+            Group {
+                if let findingList, let config = workspaceConfig {
+                    FindingsListView(
+                        list: findingList, headSHA: session.detail?.headSHA, findingsPath: config.findingsPath(ref),
+                        claude: claude, selection: $selectedFinding,
+                        open: { open($0, in: session) },
+                        afterWrite: { await refreshAfterWrite(session) })
+                } else {
+                    FindingsPlaceholder(needsLocationChoice: needsLocationChoice)
+                }
+            }
+            .inspectorColumnWidth(min: 260, ideal: 340, max: 520)
+        }
         .task(id: workspaceConfig) { updateClaude(session) }
         .toolbar { toolbar(session) }
+        .sheet(isPresented: $isSubmitPresented) {
+            if let findingList {
+                SubmitReviewSheet(list: findingList, makeAPI: Self.makeAPI) { await load(session) }
+            }
+        }
+        .onChange(of: markers) { _, markers in
+            guard markers != shownMarkers else { return }
+            shownMarkers = markers
+            web.setFindings(markers)
+        }
         .sheet(isPresented: $isQuickOpenPresented) {
             if let quickOpenIndex {
                 QuickOpenView(index: quickOpenIndex) { session.selection = $0 }
@@ -188,6 +233,13 @@ struct ReviewWindow: View {
                     .help("Claude Code のターミナルを表示する")
             }
 
+            Button("レビュー送信", systemImage: "paperplane") { isSubmitPresented = true }
+                .disabled(findingList == nil)
+                .help(findingList == nil ? "このリポジトリの置き場所を設定すると、ここからレビューを送信できます" : "pending review を送信する")
+
+            Toggle("指摘リスト", systemImage: "sidebar.trailing", isOn: $showsFindings)
+                .help("Claude の指摘のリストを表示する")
+
             // Link をツールバーに置くとボタンの大きさにならずはみ出すので Button にする
             if let url = session.detail?.htmlURL {
                 Button("ブラウザで開く", systemImage: "safari") { openURL(url) }
@@ -196,13 +248,79 @@ struct ReviewWindow: View {
     }
 
     private func load(_ session: ReviewSession) async {
+        let startedAt = Date.now
         await session.load()
         // 動いているセッションはそのままにして、次の再接続で新しい head に worktree を進める
         if let detail = session.detail { claude?.update(detail: detail) }
         quickOpenIndex = FuzzyIndex([QuickOpenView.overviewCandidate] + session.files.map(\.path))
         if session.state == .loaded {
+            threadsFetchedAt = startedAt
+            findingList?.reconcile(threads: session.threads, fetchedAt: startedAt)
+            logWindowOpenedOnce(session)
             await show(session.selection, in: session)
         }
+    }
+
+    /// 呼ぶたびにトークンを読み直す (設定で直したトークンを使うため)
+    private static func makeAPI() -> (any PendingReviewAPI)? {
+        KeychainStore.loadToken().map { ReviewClient(token: $0) }
+    }
+
+    /// 置き場所の指摘一覧を作り、指摘ファイルを読み続ける (タスクがキャンセルされるまで)
+    private func watchFindings(_ config: WorkspaceConfig?) async {
+        guard let config else {
+            findingList = nil
+            return
+        }
+        let list = FindingList(
+            ref: ref, location: config.id, source: FindingsSources.make(config: config, ref: ref, runner: ProcessRunner()),
+            makeAPI: Self.makeAPI, recordURL: FindingRecordStore.url(for: ref, location: config.id), log: .shared)
+        findingList = list
+        if let session, session.state == .loaded, let threadsFetchedAt {
+            list.reconcile(threads: session.threads, fetchedAt: threadsFetchedAt)
+        }
+        await list.poll(interval: FindingsSources.pollInterval(for: config.location))
+    }
+
+    private func logWindowOpenedOnce(_ session: ReviewSession) {
+        guard !hasLoggedWindowOpened, let detail = session.detail else { return }
+        hasLoggedWindowOpened = true
+        let extensions = session.files.reduce(into: [String: Int]()) { counts, file in
+            counts[URL(filePath: file.path).pathExtension, default: 0] += 1
+        }
+        ReviewLog.shared.append(
+            .windowOpened(headSHA: detail.headSHA, author: detail.authorLogin, fileCount: session.files.count, extensions: extensions),
+            ref: ref, location: workspaceConfig?.id)
+    }
+
+    /// pending review に積んだ・外したあと: スレッドを取り直して決定を合わせ、表示中のファイルを描き直す
+    /// (自分の pending のコメントが差分に「未送信」で出る)
+    private func refreshAfterWrite(_ session: ReviewSession) async {
+        let startedAt = Date.now
+        guard await session.refreshThreads() else { return }
+        findingList?.reconcile(threads: session.threads, fetchedAt: startedAt)
+        await show(session.selection, in: session)
+    }
+
+    /// 差分のマーカーにする指摘 (表示中のファイルの未決のものだけ。積んだものは pending のスレッドとして出る)
+    private var markers: [FindingPayload] {
+        guard let displayedPath else { return [] }
+        return markers(for: displayedPath)
+    }
+
+    private func markers(for path: String) -> [FindingPayload] {
+        (findingList?.undecided ?? []).filter { $0.path == path }.compactMap(FindingPayload.from)
+    }
+
+    /// 指摘のファイルを開いてその行へジャンプする
+    private func open(_ finding: Finding, in session: ReviewSession) {
+        let line = finding.line.map { LineRef(side: finding.side, line: $0) }
+        if session.selection == .file(finding.path), displayedPath == finding.path {
+            if let line { web.revealLine(line) }
+            return
+        }
+        pendingReveal = line.map { (finding.path, $0) }
+        session.selection = .file(finding.path)
     }
 
     private func show(_ item: ReviewItem, in session: ReviewSession) async {
@@ -210,6 +328,7 @@ struct ReviewWindow: View {
         case .overview:
             guard !Task.isCancelled else { return }
             fileUnavailableReason = nil
+            displayedPath = nil
             guard let detail = session.detail else { return }
             web.showOverview(html: OverviewHTML.render(detail: detail, conversation: session.conversation))
         case .file(let path):
@@ -219,9 +338,14 @@ struct ReviewWindow: View {
             switch display {
             case .diff(let payload):
                 fileUnavailableReason = nil
-                web.showFile(payload, options: options, findings: [], reveal: nil)
+                let reveal = pendingReveal?.path == path ? pendingReveal?.line : nil
+                pendingReveal = nil
+                displayedPath = path
+                shownMarkers = markers(for: path)
+                web.showFile(payload, options: options, findings: shownMarkers, reveal: reveal)
             case .unavailable(let reason):
                 fileUnavailableReason = reason
+                displayedPath = nil
             }
         }
     }

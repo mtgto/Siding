@@ -13,6 +13,11 @@ nonisolated struct PendingCalls<Action> {
     private var actions: [Kind: Action] = [:]
 
     mutating func set(_ kind: Kind, _ action: Action) {
+        if kind == .content {
+            // 表示要求は自分の指摘とスクロール先を持つので、前のファイル向けのものは捨てる
+            actions[.findings] = nil
+            actions[.reveal] = nil
+        }
         actions[kind] = action
     }
 

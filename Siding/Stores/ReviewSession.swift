@@ -84,10 +84,7 @@ final class ReviewSession {
             let loadedFiles = try await files
             self.baseCommit = try await mergeBase
             self.conversation = try await conversation
-            self.threads = try await threads
-            self.commentCounts = self.threads.reduce(into: [:]) { counts, thread in
-                counts[thread.path, default: 0] += thread.comments.count
-            }
+            setThreads(try await threads)
             self.files = loadedFiles
             self.tree = FileTreeNode.build(loadedFiles)
             self.detail = detail
@@ -95,6 +92,27 @@ final class ReviewSession {
         } catch {
             Log.store.error("review load failed ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
             state = .failed(Self.message(for: error))
+        }
+    }
+
+    /// スレッドとファイルごとのコメント数だけ取り直す (pending review に積んだ・外した・送信したあと)。
+    /// 失敗したら前の値のままにして false を返す (古いスレッドで reconcile しないように。次の「再読み込み」で取り直せる)
+    @discardableResult
+    func refreshThreads() async -> Bool {
+        guard state == .loaded, let dataSource = dataSource ?? makeDataSource() else { return false }
+        do {
+            setThreads(try await dataSource.reviewThreads(ref))
+            return true
+        } catch {
+            Log.store.error("review threads refresh failed ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    private func setThreads(_ threads: [ReviewThread]) {
+        self.threads = threads
+        commentCounts = threads.reduce(into: [:]) { counts, thread in
+            counts[thread.path, default: 0] += thread.comments.count
         }
     }
 

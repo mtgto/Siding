@@ -17,4 +17,12 @@ struct PendingCallsTests {
         #expect(calls.drain() == ["options", "reveal"])
         #expect(calls.drain().isEmpty)
     }
+
+    @Test func contentDropsOlderFindingsAndReveal() {
+        var calls = PendingCalls<String>()
+        calls.set(.reveal, "reveal")
+        calls.set(.findings, "findings")
+        calls.set(.content, "content")
+        #expect(calls.drain() == ["content"])
+    }
 }

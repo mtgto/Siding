@@ -80,6 +80,7 @@ defaults write net.mtgto.Siding NotificationsSinceDays -int 14
 - SwiftTerm 2.0.0 が出たら依存を 2.0.0 以上に上げる
 - Claude の起動オプション (モデルなど) を選べるようにする。いまは試している間の暫定で `--model haiku` 固定 (`ClaudeLauncher.model`)
 - ターミナルのペインに、VSCode のターミナルタブのようなツールバーを付ける。worktree で新しいシェル (zsh を想定) を起動できるようにし、「レビューを依頼」ボタン (初回と同じ依頼文を今の Claude のセッションに送る。初回のレビューが途中で止まったときのやり直し用) もここに置く
+- Pending Review をしてから更新された場合に対処する: pending review に積んだ後に作者が push すると、pending review は古いコミットに付いたままになる。そこへ新しいコミット向けの指摘を積んだときの挙動は未確認。レアケースで、ずれてもコミュニケーションで補えるので、いまは止めない
 - (優先度低) 置き場所の設定で、リポジトリのパスと作業ディレクトリを手で入力せず、ローカルなら NSOpenPanel で git リポジトリのディレクトリを選べるようにする
 
 ## 配布用 DMG の作成

@@ -241,4 +241,29 @@ struct ReviewSessionTests {
         await session.load()
         #expect(session.commentCounts == ["a.rb": 3, "b.rb": 1])
     }
+    @Test func refreshThreadsUpdatesThreadsAndCounts() async {
+        func comment(_ id: String, pending: Bool = false) -> ReviewComment {
+            ReviewComment(id: id, authorLogin: nil, bodyHTML: "", createdAt: .now, url: URL(string: "https://github.com")!, isPending: pending)
+        }
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb"), change("b.rb")], threads: [
+            ReviewThread(id: "t1", path: "a.rb", line: 3, originalLine: 3, diffSide: .right, isResolved: false, isOutdated: false,
+                         comments: [comment("c1")]),
+        ])
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        session.selection = .file("a.rb")
+        let newThreads = [
+            ReviewThread(id: "t1", path: "a.rb", line: 3, originalLine: 3, diffSide: .right, isResolved: false, isOutdated: false,
+                         comments: [comment("c1")]),
+            ReviewThread(id: "t2", path: "b.rb", line: 1, originalLine: 1, diffSide: .right, isResolved: false, isOutdated: false,
+                         comments: [comment("c2", pending: true), comment("c3", pending: true)]),
+        ]
+        await source.configure(files: [change("a.rb"), change("b.rb")], threads: newThreads)
+        await session.refreshThreads()
+        #expect(session.threads == newThreads)
+        #expect(session.commentCounts == ["a.rb": 1, "b.rb": 2])
+        #expect(session.state == .loaded)
+        #expect(session.selection == .file("a.rb"))
+    }
 }
