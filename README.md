@@ -70,6 +70,8 @@ defaults write net.mtgto.Siding NotificationsSinceDays -int 14
 - 差分ビューのバンドル (約 22MB) をメインスレッドで同期的に読み込んでいる。あわせて、Shiki の言語を絞ってバンドルを小さくしたい
 - 差分ビューで使っている npm パッケージ (`@pierre/diffs` など) のライセンス表記を THIRD_PARTY_NOTICES.txt に入れる
 
+- ファイルビューアを左右に 2 つ並べて、別のファイル (または PR概要と差分) を同時に見られるようにする (GitHub にない機能)。第一案は差分ビューの WebView を 2 枚 `HSplitView` で並べ、それぞれが選択中のファイルを持つ。⌘P やファイルツリーで選んだファイルはフォーカスのある側に開く。表示切り替えの「左右」(変更前と変更後) と紛らわしくならない名前にする。WebView ごとにバンドル (約 22MB) を読むので、先にバンドルを小さくする
+
 ### Claude セッション
 
 - PR がマージ / クローズされたら worktree の削除を提案する (削除の処理 `WorktreeManager.remove` はある。UI はフェーズ 3 で指摘ファイルの扱いと一緒に決める)
@@ -77,6 +79,7 @@ defaults write net.mtgto.Siding NotificationsSinceDays -int 14
 - `kubectl exec` 越しの起動と EKS の認証は未確認 (仕事の環境で確認する)
 - SwiftTerm 2.0.0 が出たら依存を 2.0.0 以上に上げる
 - Claude の起動オプション (モデルなど) を選べるようにする。いまは試している間の暫定で `--model haiku` 固定 (`ClaudeLauncher.model`)
+- ターミナルのペインに、VSCode のターミナルタブのようなツールバーを付ける。worktree で新しいシェル (zsh を想定) を起動できるようにし、「レビューを依頼」ボタン (初回と同じ依頼文を今の Claude のセッションに送る。初回のレビューが途中で止まったときのやり直し用) もここに置く
 - (優先度低) 置き場所の設定で、リポジトリのパスと作業ディレクトリを手で入力せず、ローカルなら NSOpenPanel で git リポジトリのディレクトリを選べるようにする
 
 ## 配布用 DMG の作成
