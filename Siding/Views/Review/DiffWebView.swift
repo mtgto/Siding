@@ -1,0 +1,135 @@
+import AppKit
+import Foundation
+import Observation
+import os
+import SwiftUI
+import WebKit
+
+/// 差分ビューの表示オプション (DiffView/src/protocol.ts の ViewOptions と同じ形)
+nonisolated struct DiffViewOptions: Encodable, Equatable, Sendable {
+    var diffStyle: String
+    var expandAll: Bool
+}
+
+/// 差分ビュー (DiffView のバンドル) を表示する WebPage と、Swift → JS の呼び出しをまとめる。
+/// JS の準備ができる (`ready` が届く) 前の呼び出しは、準備ができてから最後の 1 つだけ実行する。
+@Observable
+final class DiffWebController {
+    let page: WebPage
+    private let receiver = MessageReceiver()
+    private var isReady = false
+    private var pending: (@MainActor () async -> Void)?
+
+    init() {
+        var configuration = WebPage.Configuration()
+        configuration.urlSchemeHandlers[URLScheme("siding-diff")!] = BundleSchemeHandler()
+        configuration.userContentController.add(receiver, name: "siding")
+        page = WebPage(configuration: configuration, navigationDecider: ExternalLinkDecider())
+        receiver.onMessage = { [weak self] message in self?.handle(message) }
+        page.load(URLRequest(url: URL(string: "siding-diff://app/index.html")!))
+    }
+
+    func showOverview(html: String) {
+        perform { [page] in
+            _ = try? await page.callJavaScript("window.siding.showOverview(html)", arguments: ["html": html])
+        }
+    }
+
+    func showFile(_ payload: FilePayload, options: DiffViewOptions) {
+        guard let file = Self.json(payload), let options = Self.json(options) else { return }
+        perform { [page] in
+            _ = try? await page.callJavaScript("window.siding.showFile(JSON.parse(file), JSON.parse(options))",
+                                               arguments: ["file": file, "options": options])
+        }
+    }
+
+    func setOptions(_ options: DiffViewOptions) {
+        guard let options = Self.json(options) else { return }
+        perform { [page] in
+            _ = try? await page.callJavaScript("window.siding.setOptions(JSON.parse(options))", arguments: ["options": options])
+        }
+    }
+
+    private func perform(_ action: @escaping @MainActor () async -> Void) {
+        if isReady {
+            Task { await action() }
+        } else {
+            pending = action
+        }
+    }
+
+    private func handle(_ message: [String: Any]) {
+        switch message["type"] as? String {
+        case "ready":
+            isReady = true
+            if let pending {
+                self.pending = nil
+                Task { await pending() }
+            }
+        case "openURL":
+            if let string = message["url"] as? String, let url = URL(string: string) {
+                NSWorkspace.shared.open(url)
+            }
+        case "lineClicked":
+            // 行の選択はフェーズ 3 (指摘) で使う。いまはログだけ
+            Log.review.debug("line clicked \(String(describing: message), privacy: .public)")
+        case "error":
+            Log.review.error("diff view error \(String(describing: message["message"]), privacy: .public)")
+        default:
+            break
+        }
+    }
+
+    private static func json(_ value: some Encodable) -> String? {
+        guard let data = try? JSONEncoder().encode(value) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+extension Log {
+    static let review = Logger(subsystem: "net.mtgto.Siding", category: "review")
+}
+
+/// バンドルした差分ビュー (Siding/DiffViewDist の index.html と diffview.js) を `siding-diff://app/<ファイル名>` で配る
+private struct BundleSchemeHandler: URLSchemeHandler {
+    func reply(for request: URLRequest) -> AsyncThrowingStream<URLSchemeTaskResult, any Error> {
+        AsyncThrowingStream { continuation in
+            guard let requestURL = request.url,
+                  let url = Bundle.main.url(forResource: requestURL.lastPathComponent, withExtension: nil),
+                  let data = try? Data(contentsOf: url) else {
+                continuation.finish(throwing: URLError(.fileDoesNotExist))
+                return
+            }
+            let mime = switch url.pathExtension {
+            case "html": "text/html"
+            case "js": "text/javascript"
+            case "css": "text/css"
+            default: "application/octet-stream"
+            }
+            continuation.yield(.response(URLResponse(url: requestURL, mimeType: mime, expectedContentLength: data.count, textEncodingName: "utf-8")))
+            continuation.yield(.data(data))
+            continuation.finish()
+        }
+    }
+}
+
+/// 差分ビュー以外への遷移は WebView の中では行わず、既定のブラウザで開く
+private struct ExternalLinkDecider: WebPage.NavigationDeciding {
+    func decidePolicy(for action: WebPage.NavigationAction, preferences: inout WebPage.NavigationPreferences) async -> WKNavigationActionPolicy {
+        guard let url = action.request.url else { return .cancel }
+        if url.scheme == "siding-diff" || url.scheme == "about" || url.scheme == "blob" { return .allow }
+        NSWorkspace.shared.open(url)
+        return .cancel
+    }
+}
+
+/// JS → Swift のメッセージを受け取る
+private final class MessageReceiver: NSObject, WKScriptMessageHandler {
+    var onMessage: ([String: Any]) -> Void = { _ in }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if let body = message.body as? [String: Any] {
+            onMessage(body)
+        }
+    }
+}

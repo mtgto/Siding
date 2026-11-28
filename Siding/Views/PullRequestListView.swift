@@ -4,6 +4,7 @@ struct PullRequestListView: View {
     @Environment(PullRequestStore.self) private var store
     let pullRequests: [PullRequest]
     @Binding var selection: PullRequest.ID?
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -15,6 +16,17 @@ struct PullRequestListView: View {
                     proxy.scrollTo(target)
                     return .handled
                 }
+        }
+    }
+
+    private func pullRequest(for ids: Set<PullRequest.ID>) -> PullRequest? {
+        guard ids.count == 1, let id = ids.first else { return nil }
+        return pullRequests.first { $0.id == id }
+    }
+
+    private func openReview(_ pr: PullRequest) {
+        if let ref = PRRef(pullRequest: pr) {
+            openWindow(value: ref)
         }
     }
 
@@ -30,23 +42,29 @@ struct PullRequestListView: View {
         List(pullRequests, selection: $selection) { pr in
             PullRequestRow(pullRequest: pr, isUnread: store.isUnread(pr))
                 .tag(pr.id)
-                .contextMenu {
-                    if store.isArchived(pr) {
-                        Button("アーカイブから戻す", systemImage: "tray.and.arrow.up") { store.unarchive(pr) }
-                    } else {
-                        Button("アーカイブ (E)", systemImage: "archivebox") { store.archive(pr) }
-                    }
-                    Button("URLをコピー", systemImage: "doc.on.doc") {
-                        let pasteboard = NSPasteboard.general
-                        pasteboard.clearContents()
-                        // NSURL を writeObjects すると public.url しか入らず、ターミナルや Slack に貼れない。
-                        // 同じアイテムに文字列としても入れておく。
-                        let item = NSPasteboardItem()
-                        item.setString(pr.url.absoluteString, forType: .URL)
-                        item.setString(pr.url.absoluteString, forType: .string)
-                        pasteboard.writeObjects([item])
-                    }
+        }
+        // ダブルクリックと Enter (primaryAction) でレビューウィンドウを開く
+        .contextMenu(forSelectionType: PullRequest.ID.self) { ids in
+            if let pr = pullRequest(for: ids) {
+                Button("レビューを開く", systemImage: "rectangle.split.2x1") { openReview(pr) }
+                if store.isArchived(pr) {
+                    Button("アーカイブから戻す", systemImage: "tray.and.arrow.up") { store.unarchive(pr) }
+                } else {
+                    Button("アーカイブ (E)", systemImage: "archivebox") { store.archive(pr) }
                 }
+                Button("URLをコピー", systemImage: "doc.on.doc") {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    // NSURL を writeObjects すると public.url しか入らず、ターミナルや Slack に貼れない。
+                    // 同じアイテムに文字列としても入れておく。
+                    let item = NSPasteboardItem()
+                    item.setString(pr.url.absoluteString, forType: .URL)
+                    item.setString(pr.url.absoluteString, forType: .string)
+                    pasteboard.writeObjects([item])
+                }
+            }
+        } primaryAction: { ids in
+            if let pr = pullRequest(for: ids) { openReview(pr) }
         }
         // Jasper と同じく E キーで選択中の PR をアーカイブする (アーカイブ一覧では戻す)
         .onKeyPress(characters: ["e"]) { _ in

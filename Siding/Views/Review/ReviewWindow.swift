@@ -1,0 +1,158 @@
+import SwiftUI
+import WebKit
+
+/// PR 1 つ分のレビューウィンドウ。左にファイルツリー、右に差分ビュー (PR概要 / 1 ファイルの差分)。
+struct ReviewWindow: View {
+    let ref: PRRef
+    @State private var session: ReviewSession?
+    @State private var web = DiffWebController()
+    @State private var quickOpenIndex: FuzzyIndex?
+    @State private var isQuickOpenPresented = false
+    @State private var unavailableReason: String?
+    @AppStorage("ReviewDiffStyle") private var diffStyle = "unified"
+    @AppStorage("ReviewExpandAll") private var expandAll = false
+
+    private var options: DiffViewOptions { DiffViewOptions(diffStyle: diffStyle, expandAll: expandAll) }
+
+    var body: some View {
+        content
+            .navigationTitle(session?.detail.map { "\($0.title) #\(ref.number)" } ?? "\(ref.repository)#\(ref.number)")
+            .navigationSubtitle(ref.repository)
+            .focusedSceneValue(\.openQuickOpen, session?.state == .loaded ? QuickOpenAction(ref: ref) { isQuickOpenPresented = true } : nil)
+            .task {
+                guard session == nil else { return }
+                guard let token = KeychainStore.loadToken() else {
+                    unavailableReason = "GitHub のトークンが未設定です。設定 (⌘,) で入力してください。"
+                    return
+                }
+                let session = ReviewSession(ref: ref, dataSource: ReviewClient(token: token))
+                self.session = session
+                await load(session)
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let unavailableReason {
+            ContentUnavailableView("開けません", systemImage: "exclamationmark.triangle", description: Text(unavailableReason))
+        } else if let session {
+            switch session.state {
+            case .loading:
+                ProgressView("読み込み中…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .failed(let message):
+                ContentUnavailableView {
+                    Label("読み込めませんでした", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("再読み込み") { Task { await load(session) } }
+                }
+            case .loaded:
+                loaded(session)
+            }
+        } else {
+            ProgressView()
+        }
+    }
+
+    private func loaded(_ session: ReviewSession) -> some View {
+        @Bindable var session = session
+        return NavigationSplitView {
+            FileTreeView(tree: session.tree, selection: $session.selection)
+        } detail: {
+            WebView(web.page)
+                .overlay {
+                    if let reason = fileUnavailableReason {
+                        ContentUnavailableView("表示できません", systemImage: "doc.questionmark", description: Text(reason))
+                            .background(.background)
+                    }
+                }
+        }
+        .toolbar { toolbar(session) }
+        .sheet(isPresented: $isQuickOpenPresented) {
+            if let quickOpenIndex {
+                QuickOpenView(index: quickOpenIndex) { session.selection = $0 }
+            }
+        }
+        .task(id: session.selection) { await show(session.selection, in: session) }
+        .onChange(of: options) { _, options in web.setOptions(options) }
+    }
+
+    /// 表示中のファイルを差分にできない理由
+    @State private var fileUnavailableReason: String?
+
+    @ToolbarContentBuilder
+    private func toolbar(_ session: ReviewSession) -> some ToolbarContent {
+        ToolbarItemGroup {
+            Picker("表示", selection: $diffStyle) {
+                Text("Unified").tag("unified")
+                Text("Split").tag("split")
+            }
+            .pickerStyle(.segmented)
+            .help("差分の表示方法")
+
+            Toggle("ファイル全体", systemImage: "arrow.up.and.down.text.horizontal", isOn: $expandAll)
+                .help("差分の外の行もすべて表示する")
+
+            Button("ファイルを開く", systemImage: "magnifyingglass") { isQuickOpenPresented = true }
+                .help("ファイル名で検索 (⌘P)")
+
+            Button("再読み込み", systemImage: "arrow.clockwise") { Task { await load(session) } }
+
+            if let url = session.detail?.htmlURL {
+                Link(destination: url) { Label("ブラウザで開く", systemImage: "safari") }
+            }
+        }
+    }
+
+    private func load(_ session: ReviewSession) async {
+        await session.load()
+        quickOpenIndex = FuzzyIndex([QuickOpenView.overviewCandidate] + session.files.map(\.path))
+        if session.state == .loaded {
+            await show(session.selection, in: session)
+        }
+    }
+
+    private func show(_ item: ReviewItem, in session: ReviewSession) async {
+        switch item {
+        case .overview:
+            fileUnavailableReason = nil
+            guard let detail = session.detail else { return }
+            web.showOverview(html: OverviewHTML.render(detail: detail, conversation: session.conversation))
+        case .file(let path):
+            switch await session.content(for: path) {
+            case .diff(let payload):
+                fileUnavailableReason = nil
+                web.showFile(payload, options: options)
+            case .unavailable(let reason):
+                fileUnavailableReason = reason
+            }
+        }
+    }
+}
+
+/// 前面のレビューウィンドウの Quick Open を開く操作。
+/// クロージャは比較できないので、どのウィンドウのものかを PR で比較できるようにして包む
+struct QuickOpenAction: Equatable {
+    let ref: PRRef
+    let open: () -> Void
+
+    static func == (lhs: QuickOpenAction, rhs: QuickOpenAction) -> Bool { lhs.ref == rhs.ref }
+}
+
+extension FocusedValues {
+    /// ⌘P (メニューの「ファイルを開く…」) で使う
+    @Entry var openQuickOpen: QuickOpenAction?
+}
+
+/// メニューの「ファイルを開く…」(⌘P)。前面がレビューウィンドウのときだけ有効
+struct QuickOpenMenuItem: View {
+    @FocusedValue(\.openQuickOpen) private var openQuickOpen
+
+    var body: some View {
+        Button("ファイルを開く…") { openQuickOpen?.open() }
+            .keyboardShortcut("p", modifiers: .command)
+            .disabled(openQuickOpen == nil)
+    }
+}

@@ -17,7 +17,18 @@ struct SidingApp: App {
                 }
                 .keyboardShortcut("r", modifiers: .command)
             }
+            // ⌘P は印刷ではなく、レビューウィンドウのファイル検索に使う
+            CommandGroup(replacing: .printItem) {
+                QuickOpenMenuItem()
+            }
         }
+
+        WindowGroup("レビュー", for: PRRef.self) { $ref in
+            if let ref {
+                ReviewWindow(ref: ref)
+            }
+        }
+        .defaultSize(width: 1400, height: 900)
 
         Settings {
             SettingsView()
