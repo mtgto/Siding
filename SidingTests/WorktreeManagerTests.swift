@@ -1,0 +1,214 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import Siding
+
+/// 受け取った argv を記録し、決まった結果を返す
+final class FakeRunner: CommandRunner {
+    let result: CommandResult
+    private let received = Mutex<[[String]]>([])
+
+    init(stdout: String, status: Int32 = 0, stderr: String = "") {
+        result = CommandResult(status: status, stdout: stdout, stderr: stderr)
+    }
+
+    var calls: [[String]] { received.withLock { $0 } }
+
+    func run(_ argv: [String]) async throws -> CommandResult {
+        received.withLock { $0.append(argv) }
+        return result
+    }
+}
+
+struct WorktreeManagerTests {
+    private let ref = PRRef(owner: "octo", name: "app", number: 12)
+    private let sha = "0123456789abcdef0123456789abcdef01234567"
+
+    private func config(setup: String? = nil, location: WorkspaceConfig.Location = .local) -> WorkspaceConfig {
+        WorkspaceConfig(
+            repository: "octo/app", location: location,
+            repositoryPath: "/Users/me/src/it's app", workRoot: "/Users/me/siding work", setupCommand: setup
+        )
+    }
+
+    @Test func prepareFetchesPullHeadAndCreatesWorktree() async throws {
+        let runner = FakeRunner(stdout: "created\n")
+        let result = try await WorktreeManager(config: config(), runner: runner).prepare(ref, headSHA: sha)
+        #expect(result == .created)
+        let argv = try #require(runner.calls.first)
+        #expect(argv.prefix(2) == ["/bin/sh", "-lc"])
+        let script = argv[2]
+        #expect(script.contains("pull/12/head"))
+        #expect(script.contains("worktree add --detach"))
+        #expect(script.contains(ShellQuote.quote("/Users/me/src/it's app")))
+        #expect(script.contains(ShellQuote.quote("/Users/me/siding work/octo/app/pr-12/worktree")))
+        #expect(script.contains(ShellQuote.quote(sha)))
+    }
+
+    @Test func prepareRunsThroughLocationPrefix() async throws {
+        let runner = FakeRunner(stdout: "up-to-date\n")
+        let location = WorkspaceConfig.Location.kubernetes(context: "c", namespace: "n", pod: "p-0", container: nil)
+        _ = try await WorktreeManager(config: config(location: location), runner: runner).prepare(ref, headSHA: sha)
+        let argv = try #require(runner.calls.first)
+        #expect(argv.first == "kubectl")
+        #expect(argv.contains("-i"))
+        #expect(!argv.contains("-it"))
+    }
+
+    @Test func prepareRunsSetupCommandOnlyWhenCreating() throws {
+        let script = WorktreeManager.prepareScript(config: config(setup: "pnpm install"), ref: ref, headSHA: sha)
+        // setup は worktree add と created の出力の間にだけある
+        let add = try #require(script.range(of: "worktree add --detach"))
+        let setup = try #require(script.range(of: ShellQuote.quote("pnpm install")))
+        let created = try #require(script.range(of: "echo created"))
+        #expect(add.upperBound <= setup.lowerBound)
+        #expect(setup.upperBound <= created.lowerBound)
+        #expect(script.components(separatedBy: ShellQuote.quote("pnpm install")).count == 2)
+
+        let withoutSetup = WorktreeManager.prepareScript(config: config(), ref: ref, headSHA: sha)
+        #expect(!withoutSetup.contains("pnpm"))
+    }
+
+    @Test func prepareReportsUpToDateAndUpdated() async throws {
+        let upToDate = try await WorktreeManager(config: config(), runner: FakeRunner(stdout: "up-to-date\n")).prepare(ref, headSHA: sha)
+        #expect(upToDate == .upToDate)
+        // git の出力が混じっても最後の行で判定する
+        let updated = try await WorktreeManager(config: config(), runner: FakeRunner(stdout: "HEAD is now at 0123\nupdated\n")).prepare(ref, headSHA: sha)
+        #expect(updated == .updated)
+    }
+
+    @Test func dirtyWorktreeIsNotCheckedOut() async {
+        await #expect(throws: WorktreeError.dirty) {
+            try await WorktreeManager(config: config(), runner: FakeRunner(stdout: "dirty\n")).prepare(ref, headSHA: sha)
+        }
+    }
+
+    @Test func failureCarriesStderr() async {
+        let runner = FakeRunner(stdout: "", status: 128, stderr: "fatal: couldn't find remote ref pull/12/head\n")
+        await #expect(throws: WorktreeError.failed("fatal: couldn't find remote ref pull/12/head")) {
+            try await WorktreeManager(config: config(), runner: runner).prepare(ref, headSHA: sha)
+        }
+    }
+
+    // MARK: - 実際の git で通す
+
+    /// 一時ディレクトリに origin (bare、refs/pull/1/head を持つ) と、それを clone したリポジトリを作る
+    private struct GitFixture {
+        let root: URL
+        let runner: ProcessRunner
+        var origin: String { root.appending(path: "origin.git").path }
+        var source: String { root.appending(path: "source").path }
+        var repo: String { root.appending(path: "repo").path }
+        var workRoot: String { root.appending(path: "work root").path }
+
+        init() async throws {
+            // パスに空白と ' を含めて、クォートが壊れないことも確かめる
+            root = FileManager.default.temporaryDirectory.appending(path: "siding it's \(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            var env = ProcessInfo.processInfo.environment
+            // 利用者の git の設定 (署名など) に左右されないようにする
+            env["GIT_CONFIG_GLOBAL"] = "/dev/null"
+            env["GIT_CONFIG_NOSYSTEM"] = "1"
+            env["GIT_AUTHOR_NAME"] = "t"
+            env["GIT_AUTHOR_EMAIL"] = "t@example.com"
+            env["GIT_COMMITTER_NAME"] = "t"
+            env["GIT_COMMITTER_EMAIL"] = "t@example.com"
+            runner = ProcessRunner(environment: env)
+            try await sh("""
+            git init -q --bare -b main \(q(origin))
+            git init -q -b main \(q(source))
+            cd \(q(source))
+            echo a > a.txt && git add a.txt && git commit -q -m a
+            git remote add origin \(q(origin))
+            git push -q origin main
+            echo b > b.txt && git add b.txt && git commit -q -m b
+            git push -q origin HEAD:refs/pull/1/head
+            git clone -q \(q(origin)) \(q(repo))
+            """)
+        }
+
+        func q(_ s: String) -> String { ShellQuote.quote(s) }
+
+        @discardableResult
+        func sh(_ script: String) async throws -> String {
+            let result = try await runner.run(["/bin/sh", "-c", "set -e\n" + script])
+            guard result.status == 0 else { throw ExecutorError.failed(argv: ["sh"], result: result) }
+            return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        /// source に新しいコミットを作って PR の head として push し、その SHA を返す
+        func pushNewHead(_ file: String) async throws -> String {
+            try await sh("""
+            cd \(q(source))
+            echo \(file) > \(file) && git add \(file) && git commit -q -m \(file)
+            git push -q -f origin HEAD:refs/pull/1/head
+            git rev-parse HEAD
+            """)
+        }
+
+        var config: WorkspaceConfig {
+            WorkspaceConfig(repository: "octo/app", location: .local, repositoryPath: repo, workRoot: workRoot, setupCommand: "touch setup-ran")
+        }
+
+        func cleanUp() {
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    @Test func createsAndUpdatesRealWorktree() async throws {
+        let fixture = try await GitFixture()
+        defer { fixture.cleanUp() }
+        let ref = PRRef(owner: "octo", name: "app", number: 1)
+        let manager = WorktreeManager(config: fixture.config, runner: fixture.runner)
+        let worktree = fixture.config.worktreePath(ref)
+        let head1 = try await fixture.sh("git -C \(fixture.q(fixture.source)) rev-parse HEAD")
+        let branchBefore = try await fixture.sh("git -C \(fixture.q(fixture.repo)) rev-parse --abbrev-ref HEAD")
+
+        #expect(try await manager.prepare(ref, headSHA: head1) == .created)
+        #expect(FileManager.default.fileExists(atPath: worktree + "/b.txt"))
+        #expect(FileManager.default.fileExists(atPath: worktree + "/setup-ran"))
+        #expect(try await manager.prepare(ref, headSHA: head1) == .upToDate)
+
+        // head が進んだら移動する
+        let head2 = try await fixture.pushNewHead("c.txt")
+        #expect(try await manager.prepare(ref, headSHA: head2) == .updated)
+        #expect(try await fixture.sh("git -C \(fixture.q(worktree)) rev-parse HEAD") == head2)
+
+        // 作業中の変更があれば動かさない
+        try "changed".write(toFile: worktree + "/a.txt", atomically: true, encoding: .utf8)
+        let head3 = try await fixture.pushNewHead("d.txt")
+        await #expect(throws: WorktreeError.dirty) { try await manager.prepare(ref, headSHA: head3) }
+        #expect(try await fixture.sh("git -C \(fixture.q(worktree)) rev-parse HEAD") == head2)
+
+        // 利用者のチェックアウトのブランチは変わらない
+        #expect(try await fixture.sh("git -C \(fixture.q(fixture.repo)) rev-parse --abbrev-ref HEAD") == branchBefore)
+    }
+
+    @Test func recreatesWorktreeDeletedFromDisk() async throws {
+        let fixture = try await GitFixture()
+        defer { fixture.cleanUp() }
+        let ref = PRRef(owner: "octo", name: "app", number: 1)
+        let manager = WorktreeManager(config: fixture.config, runner: fixture.runner)
+        let head = try await fixture.sh("git -C \(fixture.q(fixture.source)) rev-parse HEAD")
+        #expect(try await manager.prepare(ref, headSHA: head) == .created)
+
+        // git worktree remove を使わずにディレクトリごと消されても、作り直せる
+        try FileManager.default.removeItem(atPath: fixture.config.prDirectory(ref))
+        #expect(try await manager.prepare(ref, headSHA: head) == .created)
+    }
+
+    @Test func removeDeletesWorktreeAndPRDirectory() async throws {
+        let fixture = try await GitFixture()
+        defer { fixture.cleanUp() }
+        let ref = PRRef(owner: "octo", name: "app", number: 1)
+        let manager = WorktreeManager(config: fixture.config, runner: fixture.runner)
+        let head = try await fixture.sh("git -C \(fixture.q(fixture.source)) rev-parse HEAD")
+        _ = try await manager.prepare(ref, headSHA: head)
+        try "{}".write(toFile: fixture.config.findingsPath(ref), atomically: true, encoding: .utf8)
+
+        try await manager.remove(ref)
+        #expect(!FileManager.default.fileExists(atPath: fixture.config.prDirectory(ref)))
+        let list = try await fixture.sh("git -C \(fixture.q(fixture.repo)) worktree list --porcelain")
+        #expect(!list.contains("pr-1"))
+    }
+}
