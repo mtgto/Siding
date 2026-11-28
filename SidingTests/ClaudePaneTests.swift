@@ -1,0 +1,194 @@
+import Foundation
+import Testing
+@testable import Siding
+
+/// 起動されたターミナルの代わり
+final class FakeTerminal: ClaudeTerminal {
+    let launch: TerminalLaunch
+    var sent: [String] = []
+    var terminated = false
+
+    init(launch: TerminalLaunch) {
+        self.launch = launch
+    }
+
+    func send(_ text: String) { sent.append(text) }
+    func terminate() { terminated = true }
+}
+
+struct ClaudePaneTests {
+    private let ref = PRRef(owner: "octo", name: "app", number: 12)
+    private let detail = PRDetail(
+        title: "T", bodyHTML: "", authorLogin: nil,
+        htmlURL: URL(string: "https://github.com/octo/app/pull/12")!,
+        baseRef: "main", headRef: "topic", baseSHA: "aaa", headSHA: "bbb", isDraft: false
+    )
+    private let config = WorkspaceConfig(repository: "octo/app", location: .local, repositoryPath: "/src/app", workRoot: "/w", setupCommand: nil)
+
+    private func makeSessions() -> ClaudeSessionStore {
+        let suite = "ClaudePaneTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return ClaudeSessionStore(defaults: defaults)
+    }
+
+    /// テスト用の pane。起動したターミナルを `terminals` に積む
+    private final class Harness {
+        var terminals: [FakeTerminal] = []
+        var now = Date(timeIntervalSince1970: 1000)
+        let sessions: ClaudeSessionStore
+        let pane: ClaudePane
+
+        init(ref: PRRef, detail: PRDetail, config: WorkspaceConfig?, runner: any CommandRunner, sessions: ClaudeSessionStore) {
+            self.sessions = sessions
+            var terminals: (FakeTerminal) -> Void = { _ in }
+            var clock: () -> Date = { Date() }
+            pane = ClaudePane(
+                ref: ref, detail: detail, config: config,
+                runner: runner, sessions: sessions,
+                environment: ["PATH": "/usr/bin:/bin"],
+                now: { clock() },
+                makeTerminal: { launch, _ in
+                    let terminal = FakeTerminal(launch: launch)
+                    terminals(terminal)
+                    return terminal
+                }
+            )
+            terminals = { [unowned self] in self.terminals.append($0) }
+            clock = { [unowned self] in self.now }
+        }
+    }
+
+    private func harness(config: WorkspaceConfig?, stdout: String = "created\n", status: Int32 = 0, stderr: String = "", sessions: ClaudeSessionStore? = nil) -> Harness {
+        Harness(
+            ref: ref, detail: detail, config: config,
+            runner: FakeRunner(stdout: stdout, status: status, stderr: stderr),
+            sessions: sessions ?? makeSessions()
+        )
+    }
+
+    @Test func notConfiguredWithoutConfig() async {
+        let h = harness(config: nil)
+        await h.pane.start()
+        #expect(h.pane.state == .notConfigured)
+        #expect(h.terminals.isEmpty)
+    }
+
+    @Test func firstStartPreparesWorktreeAndLaunchesNewSession() async throws {
+        let h = harness(config: config)
+        await h.pane.start()
+        #expect(h.pane.state == .running)
+        let launch = try #require(h.terminals.first?.launch)
+        #expect(launch.executable == "/bin/sh")
+        #expect(launch.args.first == "-lc")
+        let script = try #require(launch.args.last)
+        #expect(script.hasPrefix("cd '/w/octo/app/pr-12/worktree' && exec claude --session-id"))
+        #expect(script.contains("https://github.com/octo/app/pull/12 をレビューして"))
+        #expect(launch.environment["PATH"] == "/usr/bin:/bin")
+        #expect(launch.environment["TERM"] == "xterm-256color")
+        #expect(h.sessions.record(for: ref).hasStarted)
+    }
+
+    @Test func secondStartResumes() async throws {
+        let sessions = makeSessions()
+        sessions.markStarted(ref)
+        let h = harness(config: config, sessions: sessions)
+        await h.pane.start()
+        let script = try #require(h.terminals.first?.launch.args.last)
+        #expect(script.contains("--resume \(sessions.record(for: ref).sessionID.uuidString.lowercased())"))
+        #expect(!script.contains("をレビューして"))
+    }
+
+    @Test func dirtyWorktreeStillLaunchesWithNotice() async {
+        let h = harness(config: config, stdout: "dirty\n")
+        await h.pane.start()
+        #expect(h.pane.state == .running)
+        #expect(h.terminals.count == 1)
+        #expect(h.pane.notice != nil)
+    }
+
+    @Test func prepareFailureIsShownWithoutLaunching() async {
+        let h = harness(config: config, stdout: "", status: 1, stderr: "error: Unable to connect to the server")
+        await h.pane.start()
+        #expect(h.pane.state == .failed("error: Unable to connect to the server"))
+        #expect(h.terminals.isEmpty)
+    }
+
+    @Test func missingExecutableFails() async {
+        let k8s = WorkspaceConfig(
+            repository: "octo/app", location: .kubernetes(context: "c", namespace: "n", pod: "p", container: nil),
+            repositoryPath: "/app", workRoot: "/w", setupCommand: nil
+        )
+        // FakeRunner なので worktree の準備は成功するが、PATH (/usr/bin:/bin) に kubectl はない
+        let h = harness(config: k8s, stdout: "up-to-date\n")
+        await h.pane.start()
+        guard case .failed(let message) = h.pane.state else {
+            Issue.record("state is \(h.pane.state)")
+            return
+        }
+        #expect(message.contains("kubectl"))
+    }
+
+    @Test func quickFailureAfterResumeOffersNewSession() async throws {
+        let sessions = makeSessions()
+        sessions.markStarted(ref)
+        let oldID = sessions.record(for: ref).sessionID
+        let h = harness(config: config, stdout: "up-to-date\n", sessions: sessions)
+        await h.pane.start()
+        h.now += 2
+        h.pane.processTerminated(h.terminals[0], exitCode: 1)
+        #expect(h.pane.state == .exited(1))
+        #expect(h.pane.sessionMayBeMissing)
+
+        await h.pane.startNewSession()
+        #expect(sessions.record(for: ref).sessionID != oldID)
+        let script = try #require(h.terminals.last?.launch.args.last)
+        #expect(script.contains("--session-id"))
+        #expect(h.pane.state == .running)
+        #expect(!h.pane.sessionMayBeMissing)
+    }
+
+    @Test func laterDisconnectOnlyOffersReconnect() async throws {
+        let sessions = makeSessions()
+        sessions.markStarted(ref)
+        let h = harness(config: config, stdout: "up-to-date\n", sessions: sessions)
+        await h.pane.start()
+        h.now += 60
+        h.pane.processTerminated(h.terminals[0], exitCode: 137)
+        #expect(h.pane.state == .exited(137))
+        #expect(!h.pane.sessionMayBeMissing)
+
+        await h.pane.reconnect()
+        #expect(h.terminals.count == 2)
+        #expect(h.terminals[0].terminated)
+        #expect(try #require(h.terminals.last?.launch.args.last).contains("--resume"))
+    }
+
+    @Test func quickFailureOfNewSessionDoesNotOfferNewSession() async {
+        let h = harness(config: config)
+        await h.pane.start()
+        h.pane.processTerminated(h.terminals[0], exitCode: 1)
+        #expect(!h.pane.sessionMayBeMissing)
+    }
+
+    @Test func oldTerminalExitAfterReconnectIsIgnored() async {
+        let h = harness(config: config, stdout: "up-to-date\n")
+        await h.pane.start()
+        await h.pane.reconnect()
+        // 終了させた古いターミナルの通知が後から届いても、新しいセッションは実行中のまま
+        h.pane.processTerminated(h.terminals[0], exitCode: 143)
+        #expect(h.pane.state == .running)
+        h.pane.processTerminated(h.terminals[1], exitCode: 0)
+        #expect(h.pane.state == .exited(0))
+    }
+
+    @Test func sendAndStopGoToTerminal() async throws {
+        let h = harness(config: config)
+        await h.pane.start()
+        h.pane.send("hello\r")
+        h.pane.stop()
+        let terminal = try #require(h.terminals.first)
+        #expect(terminal.sent == ["hello\r"])
+        #expect(terminal.terminated)
+    }
+}

@@ -1,12 +1,20 @@
 import SwiftUI
 
 struct SettingsView: View {
+    enum Tab: String {
+        case general, claude
+    }
+
+    /// レビューウィンドウの「Claude の設定」から Claude のタブを開くために、選択中のタブを保存する
+    static let selectedTabKey = "SettingsSelectedTab"
+    @AppStorage(selectedTabKey) private var selection = Tab.general
+
     var body: some View {
-        TabView {
-            Tab("一般", systemImage: "gearshape") {
+        TabView(selection: $selection) {
+            SwiftUI.Tab("一般", systemImage: "gearshape", value: Tab.general) {
                 GeneralSettingsView()
             }
-            Tab("Claude", systemImage: "terminal") {
+            SwiftUI.Tab("Claude", systemImage: "terminal", value: Tab.claude) {
                 WorkspaceSettingsView()
                     .frame(width: 520, height: 360)
             }

@@ -20,6 +20,15 @@
 make diffview
 ```
 
+## Claude Code セッション
+
+設定 (⌘,) の「Claude」タブでリポジトリ (`owner/name`) ごとにチェックアウトの置き場所を設定すると、レビューウィンドウの下部にその PR 専用の Claude Code のターミナルが出る。
+
+- 置き場所はローカル / Kubernetes (`kubectl exec`) / カスタムの前置きコマンド (`container exec -it <コンテナ名>` など) から選ぶ
+- PR ごとの git worktree を `<作業ディレクトリ>/<owner>/<name>/pr-<番号>/worktree` に作る (リポジトリの外。作業中のチェックアウトは触らない)
+- 初めて開くと `claude --session-id` でレビューを依頼し、2 回目以降は `--resume` で同じ会話に戻る
+- 子プロセス (`claude`、`git`、`kubectl`) にはログインシェルの環境変数を渡す。このため App Sandbox は無効にしている
+
 ## 対象の Org / リポジトリ
 
 UserDefaults で絞り込める。両方とも未設定なら全リポジトリが対象で、設定した場合はどちらかに一致するものが対象になる。
@@ -59,6 +68,13 @@ defaults write net.mtgto.Siding NotificationsSinceDays -int 14
 - ⌘P で矢印キーを押すたびにマッチングが 2 回走る
 - 差分ビューのバンドル (約 22MB) をメインスレッドで同期的に読み込んでいる。あわせて、Shiki の言語を絞ってバンドルを小さくしたい
 - 差分ビューで使っている npm パッケージ (`@pierre/diffs` など) のライセンス表記を THIRD_PARTY_NOTICES.txt に入れる
+
+### Claude セッション
+
+- PR がマージ / クローズされたら worktree の削除を提案する (削除の処理 `WorktreeManager.remove` はある。UI はフェーズ 3 で指摘ファイルの扱いと一緒に決める)
+- macSKK の Ctrl+J (かな入力への切り替え) をターミナルが先に受け取って改行になる。Karabiner-Elements で Ctrl+J を「かな」キーに割り当てれば回避できる。アプリ側で直すなら `NSEvent.addLocalMonitorForEvents` で拾って `inputContext?.handleEvent` に渡す
+- `kubectl exec` 越しの起動と EKS の認証は未確認 (仕事の環境で確認する)
+- SwiftTerm 2.0.0 が出たら依存を 2.0.0 以上に上げる
 
 ## 配布用 DMG の作成
 

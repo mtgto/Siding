@@ -1,0 +1,133 @@
+import AppKit
+import SwiftTerm
+import SwiftUI
+
+/// SwiftTerm のターミナルでプロセスを起動して持っておく。
+/// SwiftUI のビューが作り直されても (ペインを隠して出し直しても) プロセスが続くように、ビューは ClaudePane が持つこちらで保持する
+final class ClaudeTerminalHost: ClaudeTerminal, LocalProcessTerminalViewDelegate {
+    let view: LocalProcessTerminalView
+    private weak var pane: ClaudePane?
+
+    init(launch: TerminalLaunch, pane: ClaudePane) {
+        self.pane = pane
+        view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 300))
+        view.processDelegate = self
+        view.startProcess(
+            executable: launch.executable,
+            args: launch.args,
+            environment: launch.environment.map { "\($0.key)=\($0.value)" },
+            currentDirectory: nil
+        )
+    }
+
+    func send(_ text: String) {
+        view.send(txt: text)
+    }
+
+    func terminate() {
+        view.terminate()
+    }
+
+    // MARK: - LocalProcessTerminalViewDelegate
+
+    func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
+
+    func setTerminalTitle(source: LocalProcessTerminalView, title: String) {}
+
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+
+    func processTerminated(source: TerminalView, exitCode: Int32?) {
+        pane?.processTerminated(self, exitCode: exitCode)
+    }
+
+    func processFailedToStart(source: TerminalView, error: LocalProcessError) {
+        pane?.processFailedToStart(self, message: "プロセスを起動できませんでした: \(error)")
+    }
+}
+
+/// ClaudeTerminalHost のターミナルを表示する
+struct ClaudeTerminalView: NSViewRepresentable {
+    let host: ClaudeTerminalHost
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        attach(to: container)
+        return container
+    }
+
+    func updateNSView(_ container: NSView, context: Context) {
+        if host.view.superview !== container {
+            container.subviews.forEach { $0.removeFromSuperview() }
+            attach(to: container)
+        }
+    }
+
+    private func attach(to container: NSView) {
+        host.view.removeFromSuperview()
+        host.view.frame = container.bounds
+        host.view.autoresizingMask = [.width, .height]
+        container.addSubview(host.view)
+    }
+}
+
+/// レビューウィンドウの下部のペイン。状態に応じてターミナル、準備中、切断、エラーを出す
+struct ClaudePaneView: View {
+    let pane: ClaudePane
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let notice = pane.notice, pane.state == .running {
+                banner(Label(notice, systemImage: "exclamationmark.triangle"))
+            }
+            if case .exited(let code) = pane.state {
+                banner(
+                    HStack {
+                        Label(code.map { "切断されました (終了コード \($0))" } ?? "切断されました", systemImage: "bolt.horizontal.circle")
+                        Spacer()
+                        if pane.sessionMayBeMissing {
+                            Text("セッションが見つからなかった可能性があります")
+                                .foregroundStyle(.secondary)
+                            Button("新しいセッションで開始") { Task { await pane.startNewSession() } }
+                        }
+                        Button("再接続") { Task { await pane.reconnect() } }
+                            .keyboardShortcut(.defaultAction)
+                    }
+                )
+            }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch pane.state {
+        case .notConfigured:
+            EmptyView()
+        case .preparing:
+            ProgressView("worktree を準備しています…")
+        case .failed(let message):
+            ContentUnavailableView {
+                Label("Claude を起動できませんでした", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+                    .textSelection(.enabled)
+            } actions: {
+                Button("再試行") { Task { await pane.start() } }
+            }
+        case .running, .exited:
+            // 切断後もターミナルの最後の画面は残しておく
+            if let host = pane.terminal as? ClaudeTerminalHost {
+                ClaudeTerminalView(host: host)
+            }
+        }
+    }
+
+    private func banner(_ content: some View) -> some View {
+        content
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.bar)
+    }
+}

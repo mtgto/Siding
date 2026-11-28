@@ -8,7 +8,13 @@ struct ReviewWindow: View {
     @State private var web = DiffWebController()
     @State private var quickOpenIndex: FuzzyIndex?
     @State private var isQuickOpenPresented = false
+    /// この PR の Claude Code セッション。再読み込みしても作り直さない
+    @State private var claude: ClaudePane?
+    @State private var workspaceConfigs = WorkspaceConfigStore.shared
     @Environment(\.openURL) private var openURL
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage("ReviewShowsClaude") private var showsClaude = true
+    @AppStorage(SettingsView.selectedTabKey) private var settingsTab = SettingsView.Tab.general
     @AppStorage("ReviewDiffStyle") private var diffStyle = "unified"
     @AppStorage("ReviewExpandAll") private var expandAll = false
 
@@ -27,6 +33,26 @@ struct ReviewWindow: View {
                 self.session = session
                 await load(session)
             }
+            // ウィンドウを閉じたら claude のプロセスを終了する
+            .onDisappear { claude?.stop() }
+    }
+
+    private var workspaceConfig: WorkspaceConfig? {
+        workspaceConfigs.config(for: ref.repository)
+    }
+
+    /// 置き場所の設定があれば Claude のペインを作って起動する。設定が変わったら作り直す
+    private func updateClaude(_ session: ReviewSession) async {
+        let config = workspaceConfig
+        if let claude, claude.config == config { return }
+        claude?.stop()
+        guard let config, let detail = session.detail else {
+            claude = nil
+            return
+        }
+        let pane = ClaudePane(ref: ref, detail: detail, config: config)
+        claude = pane
+        await pane.start()
     }
 
     @ViewBuilder
@@ -57,14 +83,22 @@ struct ReviewWindow: View {
         return NavigationSplitView {
             FileTreeView(tree: session.tree, commentCounts: session.commentCounts, selection: $session.selection)
         } detail: {
-            WebView(web.page)
-                .overlay {
-                    if let reason = fileUnavailableReason {
-                        ContentUnavailableView("表示できません", systemImage: "doc.questionmark", description: Text(reason))
-                            .background(.background)
+            VSplitView {
+                WebView(web.page)
+                    .overlay {
+                        if let reason = fileUnavailableReason {
+                            ContentUnavailableView("表示できません", systemImage: "doc.questionmark", description: Text(reason))
+                                .background(.background)
+                        }
                     }
+                    .frame(minHeight: 200)
+                if showsClaude, let claude, claude.state != .notConfigured {
+                    ClaudePaneView(pane: claude)
+                        .frame(minHeight: 120, idealHeight: 320)
                 }
+            }
         }
+        .task(id: workspaceConfig) { await updateClaude(session) }
         .toolbar { toolbar(session) }
         .sheet(isPresented: $isQuickOpenPresented) {
             if let quickOpenIndex {
@@ -95,6 +129,17 @@ struct ReviewWindow: View {
                 .help("ファイル名で検索 (⌘P)")
 
             Button("再読み込み", systemImage: "arrow.clockwise") { Task { await load(session) } }
+
+            if workspaceConfig == nil {
+                Button("Claude の設定", systemImage: "terminal") {
+                    settingsTab = .claude
+                    openSettings()
+                }
+                .help("このリポジトリの置き場所を設定すると、PR 専用の Claude Code セッションを開けます")
+            } else {
+                Toggle("Claude", systemImage: "terminal", isOn: $showsClaude)
+                    .help("Claude Code のターミナルを表示する")
+            }
 
             // Link をツールバーに置くとボタンの大きさにならずはみ出すので Button にする
             if let url = session.detail?.htmlURL {
