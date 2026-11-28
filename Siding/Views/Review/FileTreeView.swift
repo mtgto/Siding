@@ -108,8 +108,8 @@ private struct FileRow: View {
         switch change.status {
         case .added, .copied: .green
         case .removed: .red
-        case .renamed: .secondary
-        default: .orange
+        // GitHub と同じく、変更とリネームはグレー
+        default: .secondary
         }
     }
 
