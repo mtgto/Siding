@@ -1,0 +1,249 @@
+import Foundation
+
+nonisolated struct PendingReview: Equatable, Sendable {
+    let id: String
+    let commitOID: String
+    let commentCount: Int
+}
+
+nonisolated struct PendingReviewState: Equatable, Sendable {
+    let pullRequestID: String
+    let review: PendingReview?
+}
+
+/// pending review に積むコメント。`line == nil` はファイル全体へのコメント、`startLine` があれば範囲
+nonisolated struct NewReviewComment: Equatable, Sendable {
+    let path: String
+    let body: String
+    let line: Int?
+    let startLine: Int?
+    let side: DiffSide
+}
+
+nonisolated protocol PendingReviewAPI: Sendable {
+    func pendingReviewState(_ ref: PRRef) async throws -> PendingReviewState
+    func createPendingReview(pullRequestID: String, commitOID: String) async throws -> PendingReview
+    /// 積んだコメントの node ID を返す (`ReviewComment.id` と同じ種類)
+    func addThread(reviewID: String, comment: NewReviewComment) async throws -> String
+    func deleteComment(id: String) async throws
+    func submit(_ state: PendingReviewState, event: ReviewEvent, body: String) async throws
+}
+
+extension ReviewClient: PendingReviewAPI {
+    func pendingReviewState(_ ref: PRRef) async throws -> PendingReviewState {
+        let variables = PendingStateVariables(owner: ref.owner, name: ref.name, number: ref.number)
+        let data = try await graphQL(GraphQLRequest(query: Self.pendingStateDocument, variables: variables), operation: "pendingReviewState")
+        return try Self.parsePendingReviewState(data)
+    }
+
+    func createPendingReview(pullRequestID: String, commitOID: String) async throws -> PendingReview {
+        let variables = CreateReviewVariables(pullRequestId: pullRequestID, commitOID: commitOID, event: nil, body: nil)
+        let data = try await graphQL(GraphQLRequest(query: Self.createReviewDocument, variables: variables), operation: "addPullRequestReview")
+        return try Self.parsePendingReview(data)
+    }
+
+    func addThread(reviewID: String, comment: NewReviewComment) async throws -> String {
+        let variables = Self.threadVariables(reviewID: reviewID, comment: comment)
+        let data = try await graphQL(GraphQLRequest(query: Self.addThreadDocument, variables: variables), operation: "addPullRequestReviewThread")
+        return try Self.parseAddedCommentID(data)
+    }
+
+    func deleteComment(id: String) async throws {
+        let data = try await graphQL(GraphQLRequest(query: Self.deleteCommentDocument, variables: DeleteCommentVariables(id: id)),
+                                     operation: "deletePullRequestReviewComment")
+        try Self.parseMutation(data)
+    }
+
+    func submit(_ state: PendingReviewState, event: ReviewEvent, body: String) async throws {
+        let data: Data
+        if let review = state.review {
+            let variables = SubmitReviewVariables(pullRequestReviewId: review.id, event: event.rawValue, body: body)
+            data = try await graphQL(GraphQLRequest(query: Self.submitReviewDocument, variables: variables), operation: "submitPullRequestReview")
+        } else {
+            // pending がなければ、積むものがないのでレビューを作ってそのまま送信する
+            let variables = CreateReviewVariables(pullRequestId: state.pullRequestID, commitOID: nil, event: event.rawValue, body: body)
+            data = try await graphQL(GraphQLRequest(query: Self.createReviewDocument, variables: variables), operation: "addPullRequestReview")
+        }
+        try Self.parseMutation(data)
+    }
+
+    // MARK: - Variables
+
+    static func threadVariables(reviewID: String, comment: NewReviewComment) -> ThreadVariables {
+        guard let line = comment.line else {
+            return ThreadVariables(pullRequestReviewId: reviewID, path: comment.path, body: comment.body, subjectType: "FILE",
+                                   line: nil, side: nil, startLine: nil, startSide: nil)
+        }
+        let isRange = comment.startLine != nil
+        return ThreadVariables(pullRequestReviewId: reviewID, path: comment.path, body: comment.body, subjectType: "LINE",
+                               line: line, side: comment.side.rawValue,
+                               startLine: comment.startLine, startSide: isRange ? comment.side.rawValue : nil)
+    }
+
+    // MARK: - Parsing
+
+    static func parsePendingReviewState(_ data: Data) throws -> PendingReviewState {
+        let response = try decodeResponse(PendingStateData.self, data)
+        guard let pullRequest = response.repository?.pullRequest else { throw GitHubError.invalidResponse }
+        return PendingReviewState(pullRequestID: pullRequest.id, review: pullRequest.reviews.nodes.first.map(\.review))
+    }
+
+    /// `addPullRequestReview` の応答
+    static func parsePendingReview(_ data: Data) throws -> PendingReview {
+        let response = try decodeResponse(CreateReviewData.self, data)
+        guard let node = response.addPullRequestReview?.pullRequestReview else { throw GitHubError.invalidResponse }
+        return node.review
+    }
+
+    static func parseAddedCommentID(_ data: Data) throws -> String {
+        let response = try decodeResponse(AddThreadData.self, data)
+        guard let id = response.addPullRequestReviewThread?.thread?.comments.nodes.first?.id else { throw GitHubError.invalidResponse }
+        return id
+    }
+
+    /// 応答の中身は使わず、`errors` だけ確かめる
+    static func parseMutation(_ data: Data) throws {
+        _ = try decodeResponse(EmptyData.self, data)
+    }
+
+    private static func decodeResponse<T: Decodable & Sendable>(_ type: T.Type, _ data: Data) throws -> T {
+        let response = try GitHubAPI.decoder().decode(MutationResponse<T>.self, from: data)
+        if let errors = response.errors, !errors.isEmpty {
+            throw GitHubError.graphQL(messages: errors.map(\.message))
+        }
+        guard let payload = response.data else { throw GitHubError.invalidResponse }
+        return payload
+    }
+
+    // MARK: - Documents
+
+    private static let reviewFields = "id commit { oid } comments { totalCount }"
+
+    private static let pendingStateDocument = """
+    query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          id
+          reviews(states: PENDING, first: 1) {
+            nodes { \(reviewFields) }
+          }
+        }
+      }
+    }
+    """
+
+    private static let createReviewDocument = """
+    mutation($pullRequestId: ID!, $commitOID: GitObjectID, $event: PullRequestReviewEvent, $body: String) {
+      addPullRequestReview(input: {pullRequestId: $pullRequestId, commitOID: $commitOID, event: $event, body: $body}) {
+        pullRequestReview { \(reviewFields) }
+      }
+    }
+    """
+
+    private static let addThreadDocument = """
+    mutation($pullRequestReviewId: ID!, $path: String!, $body: String!, $subjectType: PullRequestReviewThreadSubjectType,
+             $line: Int, $side: DiffSide, $startLine: Int, $startSide: DiffSide) {
+      addPullRequestReviewThread(input: {pullRequestReviewId: $pullRequestReviewId, path: $path, body: $body,
+                                         subjectType: $subjectType, line: $line, side: $side,
+                                         startLine: $startLine, startSide: $startSide}) {
+        thread { id comments(first: 1) { nodes { id } } }
+      }
+    }
+    """
+
+    private static let deleteCommentDocument = """
+    mutation($id: ID!) {
+      deletePullRequestReviewComment(input: {id: $id}) { clientMutationId }
+    }
+    """
+
+    private static let submitReviewDocument = """
+    mutation($pullRequestReviewId: ID!, $event: PullRequestReviewEvent!, $body: String) {
+      submitPullRequestReview(input: {pullRequestReviewId: $pullRequestReviewId, event: $event, body: $body}) {
+        pullRequestReview { id }
+      }
+    }
+    """
+}
+
+// MARK: - Requests
+
+nonisolated struct ThreadVariables: Encodable, Sendable {
+    let pullRequestReviewId: String
+    let path: String
+    let body: String
+    let subjectType: String
+    let line: Int?
+    let side: String?
+    let startLine: Int?
+    let startSide: String?
+}
+
+private nonisolated struct GraphQLRequest<Variables: Encodable & Sendable>: Encodable, Sendable {
+    let query: String
+    let variables: Variables
+}
+
+private nonisolated struct PendingStateVariables: Encodable, Sendable {
+    let owner: String
+    let name: String
+    let number: Int
+}
+
+private nonisolated struct CreateReviewVariables: Encodable, Sendable {
+    let pullRequestId: String
+    let commitOID: String?
+    let event: String?
+    let body: String?
+}
+
+private nonisolated struct DeleteCommentVariables: Encodable, Sendable { let id: String }
+
+private nonisolated struct SubmitReviewVariables: Encodable, Sendable {
+    let pullRequestReviewId: String
+    let event: String
+    let body: String
+}
+
+// MARK: - Responses
+
+private nonisolated struct MutationResponse<Payload: Decodable & Sendable>: Decodable, Sendable {
+    struct GraphQLErrorItem: Decodable, Sendable { let message: String }
+    let data: Payload?
+    let errors: [GraphQLErrorItem]?
+}
+
+private nonisolated struct EmptyData: Decodable, Sendable {}
+
+private nonisolated struct ReviewNode: Decodable, Sendable {
+    struct Commit: Decodable, Sendable { let oid: String }
+    struct Comments: Decodable, Sendable { let totalCount: Int }
+    let id: String
+    let commit: Commit?
+    let comments: Comments
+
+    var review: PendingReview { PendingReview(id: id, commitOID: commit?.oid ?? "", commentCount: comments.totalCount) }
+}
+
+private nonisolated struct PendingStateData: Decodable, Sendable {
+    struct Repository: Decodable, Sendable { let pullRequest: PullRequestField? }
+    struct PullRequestField: Decodable, Sendable {
+        struct Reviews: Decodable, Sendable { let nodes: [ReviewNode] }
+        let id: String
+        let reviews: Reviews
+    }
+    let repository: Repository?
+}
+
+private nonisolated struct CreateReviewData: Decodable, Sendable {
+    struct Payload: Decodable, Sendable { let pullRequestReview: ReviewNode? }
+    let addPullRequestReview: Payload?
+}
+
+private nonisolated struct AddThreadData: Decodable, Sendable {
+    struct Payload: Decodable, Sendable { let thread: Thread? }
+    struct Thread: Decodable, Sendable { let comments: Comments }
+    struct Comments: Decodable, Sendable { let nodes: [Comment] }
+    struct Comment: Decodable, Sendable { let id: String }
+    let addPullRequestReviewThread: Payload?
+}

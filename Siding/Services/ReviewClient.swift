@@ -45,7 +45,7 @@ nonisolated struct ReviewClient: Sendable {
         var cursor: String?
         repeat {
             let variables = ReviewThreadsVariables(owner: ref.owner, name: ref.name, number: ref.number, after: cursor)
-            let data = try await graphQL(ReviewThreadsRequest(query: Self.reviewThreadsDocument, variables: variables))
+            let data = try await graphQL(ReviewThreadsRequest(query: Self.reviewThreadsDocument, variables: variables), operation: "reviewThreads")
             let page = try Self.parseReviewThreads(data)
             result += page.threads
             cursor = page.endCursor
@@ -91,13 +91,13 @@ nonisolated struct ReviewClient: Sendable {
         }
     }
 
-    private func graphQL(_ body: some Encodable) async throws -> Data {
+    func graphQL(_ body: some Encodable, operation: String) async throws -> Data {
         var request = GitHubAPI.request(url: GitHubAPI.graphQLURL, token: token, method: "POST")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         let (data, response) = try await GitHubAPI.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
-        Log.network.info("POST graphql reviewThreads status=\(http.statusCode, privacy: .public)")
+        Log.network.info("POST graphql \(operation, privacy: .public) status=\(http.statusCode, privacy: .public)")
         switch http.statusCode {
         case 200: return data
         case 401: throw GitHubError.unauthorized
