@@ -29,8 +29,13 @@ struct FileTreeView: View {
 
     var body: some View {
         List(selection: listSelection) {
-            Label("PR概要", systemImage: "doc.text")
-                .tag(Self.overviewID)
+            // ファイルの行と同じく octicons にする (GitHub の PR のアイコン)
+            Label {
+                Text("PR概要")
+            } icon: {
+                Image("OcticonGitPullRequest")
+            }
+            .tag(Self.overviewID)
             ForEach(tree) { node in
                 TreeRow(node: node, commentCounts: commentCounts, collapsed: $collapsed)
             }
@@ -72,10 +77,19 @@ private struct FileRow: View {
     let commentCount: Int
 
     var body: some View {
-        HStack(spacing: 6) {
+        // Label にして、PR概要やディレクトリとアイコンの列をそろえる
+        Label {
+            row
+        } icon: {
             Image(icon)
                 .foregroundStyle(color)
                 .accessibilityLabel(statusLabel)
+        }
+        .help(change.previousPath.map { "\(change.path)\n(元: \($0))" } ?? change.path)
+    }
+
+    private var row: some View {
+        HStack(spacing: 6) {
             Text(name)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -91,7 +105,6 @@ private struct FileRow: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
-        .help(change.previousPath.map { "\(change.path)\n(元: \($0))" } ?? change.path)
     }
 
     /// GitHub の PR の Files タブと同じ octicons (Assets.xcassets)
