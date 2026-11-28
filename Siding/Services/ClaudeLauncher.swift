@@ -16,6 +16,8 @@ nonisolated enum ClaudeLauncher {
         - GitHub へのコメント投稿 (`gh pr comment`、`gh pr review`、`gh api` での review やコメントの作成など) は自分でしない。投稿は Siding (アプリ) が利用者の決定に従って行う
         - レビューの前に、PR の既存のコメントとレビュースレッドを `gh` で確認し、すでに議論済みの内容は重ねて指摘しない
         - worktree のコードを変更してもよいが、コミットと push はしない
+        - 指摘ファイルは一時ファイルに書いてから mv で置き換える (書いている途中の内容を Siding が読まないように)
+        - 指摘する / 見送りの決定は利用者が Siding で行う。指摘ファイルに決定を書いたり、見送られた指摘を消したりしない
 
         ## 指摘ファイル
         レビューの指摘は、会話での報告に加えて、次のファイルに JSON で書き出す (worktree の外にある):
@@ -49,6 +51,30 @@ nonisolated enum ClaudeLauncher {
     /// 初めて開いたときに送るレビューの依頼。スキルの起動は Claude の判断に任せる
     static func initialPrompt(detail: PRDetail) -> String {
         "\(detail.htmlURL.absoluteString) をレビューして。指摘は追加の指示どおり指摘ファイルにも書き出して"
+    }
+
+    /// 改行を空白 1 つに置き換えて 1 行にする (依頼文は 1 行で端末に送るため)
+    private static func oneLine(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+    }
+
+    /// 指摘の修正案を worktree で試してもらう依頼 (1 行)
+    static func tryFixPrompt(finding: Finding) -> String {
+        let location = finding.line.map { "\(finding.path):\($0)" } ?? finding.path
+        return oneLine("指摘ファイルの指摘 \(finding.id) (\(location) \(finding.title)) の修正案を試して。始める前に `git status` で worktree に変更がないことを確かめ、変更があれば何もせずに知らせて。修正案を worktree で実装して関連するテストを実行し、通ったら指摘ファイルのその指摘の suggestion (line の範囲を置き換えるコード) と verified (実行したコマンドと結果) を更新して。最後に、結果にかかわらず自分が加えた変更をすべて元に戻して、`git status` を試す前と同じにして。コミットと push はしない")
+    }
+
+    /// 古いコミットに対する指摘がまだ当てはまるか確かめてもらう依頼 (1 行)
+    static func recheckPrompt(finding: Finding, headSHA: String) -> String {
+        let old = finding.commit.map { "古いコミット \($0.prefix(7)) に対するもの。" } ?? "古いコミットに対するもの。"
+        return oneLine("指摘ファイルの指摘 \(finding.id) (\(finding.title)) は\(old)現在の head \(headSHA) の差分で、まだ当てはまるか確かめて。当てはまるなら id は変えずに path / line / start_line / side を今の差分に合わせ、commit を \(headSHA) にして更新して。当てはまらなければ指摘ファイルからその指摘を消して、理由を教えて")
+    }
+
+    /// Siding が読めなかった指摘ファイルを書き直してもらう依頼 (1 行)
+    static func rewriteFindingsPrompt(path: String, problems: [String]) -> String {
+        oneLine("指摘ファイル \(path) を Siding が読めませんでした (\(problems.joined(separator: "、")))。追加の指示の形式どおりに書き直して")
     }
 
     /// 起動するモデル。PR を開くとすぐにレビューが走るので、試している間は安いモデルにしておく。

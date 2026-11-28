@@ -67,6 +67,56 @@ struct ClaudeLauncherTests {
         #expect(args == ["--model", "haiku", "--session-id", sessionID.uuidString.lowercased(), "--append-system-prompt", system, initial])
     }
 
+    private func finding(line: Int? = 42, commit: String? = "abcdef1234567", title: String = "N+1 クエリ") -> Finding {
+        Finding(
+            id: "f3", severity: .must, path: "app/models/user.rb", line: line, startLine: nil, side: .right,
+            commit: commit, title: title, body: "本文", suggestion: nil, verified: nil, source: .myReview)
+    }
+
+    @Test func promptsAreSingleLine() {
+        let broken = finding(title: "一行目\n二行目\r\n三行目\r四行目")
+        let prompts = [
+            ClaudeLauncher.tryFixPrompt(finding: broken),
+            ClaudeLauncher.recheckPrompt(finding: broken, headSHA: "fff\n000"),
+            ClaudeLauncher.rewriteFindingsPrompt(path: "/a\nb/findings.json", problems: ["1 件目: x\ny", "2 件目: z"]),
+        ]
+        for prompt in prompts {
+            #expect(!prompt.contains("\n") && !prompt.contains("\r"))
+        }
+        #expect(prompts[0].contains("一行目 二行目 三行目 四行目"))
+    }
+
+    @Test func tryFixPromptMentionsIDAndRestore() {
+        let prompt = ClaudeLauncher.tryFixPrompt(finding: finding())
+        #expect(prompt.contains("指摘 f3 (app/models/user.rb:42 N+1 クエリ)"))
+        #expect(prompt.contains("git status"))
+        #expect(prompt.contains("元に戻して"))
+        #expect(prompt.contains("コミットと push はしない"))
+        #expect(ClaudeLauncher.tryFixPrompt(finding: finding(line: nil)).contains("(app/models/user.rb N+1 クエリ)"))
+    }
+
+    @Test func recheckPromptContainsHeadSHA() {
+        let prompt = ClaudeLauncher.recheckPrompt(finding: finding(), headSHA: "0123456789abcdef")
+        #expect(prompt.contains("指摘 f3 (N+1 クエリ)"))
+        #expect(prompt.contains("コミット abcdef1 "))
+        #expect(!prompt.contains("abcdef12"))
+        #expect(prompt.contains("現在の head 0123456789abcdef"))
+        #expect(prompt.contains("commit を 0123456789abcdef にして"))
+        #expect(ClaudeLauncher.recheckPrompt(finding: finding(commit: "abc"), headSHA: "h").contains("コミット abc "))
+        #expect(ClaudeLauncher.recheckPrompt(finding: finding(commit: nil), headSHA: "h").contains("古いコミットに対するもの。現在の head h"))
+    }
+
+    @Test func rewriteFindingsPromptListsProblems() {
+        let prompt = ClaudeLauncher.rewriteFindingsPrompt(path: "/w/findings.json", problems: ["a", "b"])
+        #expect(prompt.contains("指摘ファイル /w/findings.json を Siding が読めませんでした (a、b)"))
+    }
+
+    @Test func systemPromptAsksForAtomicWrite() {
+        let prompt = ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config)
+        #expect(prompt.contains("一時ファイルに書いてから mv で置き換える"))
+        #expect(prompt.contains("見送られた指摘を消したりしない"))
+    }
+
     @Test func terminalArgvChangesToWorktree() {
         let argv = ClaudeLauncher.terminalArgv(config: config, ref: ref, script: "exec claude")
         // TERM などは手元の kubectl に付けてもコンテナの中には届かないので、スクリプトで設定する
