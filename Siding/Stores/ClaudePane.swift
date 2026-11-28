@@ -145,6 +145,9 @@ final class ClaudePane {
         startTask = Task { await start() }
     }
 
+    /// worktree の削除中は再接続させない
+    var isLocked = false
+
     /// begin() で始めた起動が終わるまで待つ (テスト用)
     func waitForStart() async {
         await startTask?.value
@@ -152,12 +155,14 @@ final class ClaudePane {
 
     /// 切断されたあとに同じセッションに戻る
     func reconnect() async {
+        guard !isLocked else { return }
         begin()
         await waitForStart()
     }
 
     /// `--resume` できなかったときに、新しいセッションで起動し直す
     func startNewSession() async {
+        guard !isLocked else { return }
         stopTerminal()
         if let config { sessions.reset(ref, location: config.id) }
         begin()
@@ -196,6 +201,14 @@ final class ClaudePane {
         case .preparing, .running: state = .exited(nil)
         case .notConfigured, .exited, .failed: break
         }
+    }
+
+    /// stop() してから、進行中の起動 (worktree の準備など) が終わるまで待つ。
+    /// worktree を消す前に呼び、準備と削除が重ならないようにする
+    func stopAndWait() async {
+        let task = startTask
+        stop()
+        await task?.value
     }
 
     private func stopTerminal() {

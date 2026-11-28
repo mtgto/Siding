@@ -88,8 +88,10 @@ struct ClaudePaneView: View {
                             Text("セッションが見つからなかった可能性があります")
                                 .foregroundStyle(.secondary)
                             Button("新しいセッションで開始") { Task { await pane.startNewSession() } }
+                                .disabled(pane.isLocked)
                         }
                         Button("再接続") { Task { await pane.reconnect() } }
+                            .disabled(pane.isLocked)
                             .keyboardShortcut(.defaultAction)
                     }
                 )

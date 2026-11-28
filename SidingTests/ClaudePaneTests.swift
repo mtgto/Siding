@@ -240,6 +240,55 @@ struct ClaudePaneTests {
         #expect(h.terminals.isEmpty)
         #expect(h.pane.state == .exited(nil))
     }
+
+    @Test func stopAndWaitWaitsForInFlightPrepare() async {
+        let runner = GatedRunner()
+        let h = harness(config: config, runner: runner)
+        h.pane.begin()
+        await runner.waitUntilStarted()
+        let returned = Flag()
+        let waiter = Task {
+            await h.pane.stopAndWait()
+            returned.set()
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(!returned.value)
+        runner.release()
+        await waiter.value
+        #expect(returned.value)
+        #expect(h.terminals.isEmpty)
+        #expect(h.pane.state == .exited(nil))
+    }
+}
+
+final class Flag {
+    private(set) var value = false
+    func set() { value = true }
+}
+
+/// release() されるまで返らない。キャンセルされても返らない (プロセスが止まらない隙間を再現する)
+final class GatedRunner: CommandRunner {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var started = false
+    private var released = false
+
+    func run(_ argv: [String]) async throws -> CommandResult {
+        started = true
+        if !released {
+            await withCheckedContinuation { continuation = $0 }
+        }
+        return CommandResult(status: 0, stdout: "created\n", stderr: "")
+    }
+
+    func waitUntilStarted() async {
+        while !started { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    func release() {
+        released = true
+        continuation?.resume()
+        continuation = nil
+    }
 }
 
 /// 少し待ってから決まった結果を返す。キャンセルされても結果は返す (プロセスが終わるまでの隙間を再現する)

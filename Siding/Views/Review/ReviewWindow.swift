@@ -303,10 +303,14 @@ struct ReviewWindow: View {
         guard let config = workspaceConfig, !isDeleting else { return }
         isDeleting = true
         defer { isDeleting = false }
-        claude?.stop()
+        claude?.isLocked = true
+        defer { claude?.isLocked = false }
+        // 準備 (worktree の作成) の途中で消さないように、起動が終わるまで待つ
+        await claude?.stopAndWait()
         do {
             try await WorktreeManager(config: config, runner: ProcessRunner()).remove(ref)
             findingList?.ingest(nil)
+            dismissedClosedBanner = true
         } catch {
             deleteErrorMessage = error.localizedDescription
         }
