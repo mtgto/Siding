@@ -1,6 +1,20 @@
 import SwiftUI
 
 struct SettingsView: View {
+    var body: some View {
+        TabView {
+            Tab("一般", systemImage: "gearshape") {
+                GeneralSettingsView()
+            }
+            Tab("Claude", systemImage: "terminal") {
+                WorkspaceSettingsView()
+                    .frame(width: 520, height: 360)
+            }
+        }
+    }
+}
+
+private struct GeneralSettingsView: View {
     @Environment(PullRequestStore.self) private var store
     @State private var token = ""
 
