@@ -4,6 +4,7 @@ import HighlightWorker from '@pierre/diffs/worker/worker.js?worker&inline';
 import { buildAnnotations, type Annotation } from './annotations';
 import { renderFindings } from './findings';
 import type { FilePayload, FindingPayload, LineRef, OutgoingMessage, ViewOptions } from './protocol';
+import { isSameFileContent } from './rerender';
 import { renderOutdatedThreads, renderThreads } from './threads';
 import './style.css';
 
@@ -103,7 +104,19 @@ function revealLine(ref: LineRef) {
   tryReveal();
 }
 
+/** 表示中と同じファイルなら作り直さずにスレッドとマーカーを差し替える (スクロール位置と展開した範囲を保つ)。差し替えたら true */
+function updateFileInPlace(file: FilePayload, options: ViewOptions, findings: FindingPayload[]): boolean {
+  if (!current || !isSameFileContent(current.file, file)) return false;
+  const { instance } = current;
+  current.file = file;
+  instance.setOptions({ ...instance.options, diffStyle: options.diffStyle, expandUnchanged: options.expandAll });
+  instance.setLineAnnotations(buildAnnotations(file, findings));
+  instance.rerender();
+  return true;
+}
+
 function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPayload[]) {
+  if (updateFileInPlace(file, options, findings)) return;
   clear();
   const container = document.createElement('div');
   container.className = 'file';

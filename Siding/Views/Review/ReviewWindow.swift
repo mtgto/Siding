@@ -235,7 +235,7 @@ struct ReviewWindow: View {
 
             Button("レビュー送信", systemImage: "paperplane") { isSubmitPresented = true }
                 .disabled(findingList == nil)
-                .help(findingList == nil ? "このリポジトリの置き場所を設定すると、ここからレビューを送信できます" : "pending review を送信する")
+                .help(findingList == nil ? submitUnavailableHelp : "pending review を送信する")
 
             Toggle("指摘リスト", systemImage: "sidebar.trailing", isOn: $showsFindings)
                 .help("Claude の指摘のリストを表示する")
@@ -259,6 +259,12 @@ struct ReviewWindow: View {
             logWindowOpenedOnce(session)
             await show(session.selection, in: session)
         }
+    }
+
+    private var submitUnavailableHelp: String {
+        needsLocationChoice
+            ? "Claude を起動する置き場所を選ぶと、ここからレビューを送信できます"
+            : "このリポジトリの置き場所を設定すると、ここからレビューを送信できます"
     }
 
     /// 呼ぶたびにトークンを読み直す (設定で直したトークンを使うため)
@@ -334,7 +340,8 @@ struct ReviewWindow: View {
         case .file(let path):
             let display = await session.content(for: path)
             // 待っている間に別のファイルに切り替わっていたら、古い結果は表示しない
-            guard !Task.isCancelled, let display else { return }
+            // (書き込み後の描き直しは選択のタスクの外で呼ぶので、キャンセルだけでなく選択も確かめる)
+            guard !Task.isCancelled, session.selection == item, let display else { return }
             switch display {
             case .diff(let payload):
                 fileUnavailableReason = nil
@@ -345,6 +352,7 @@ struct ReviewWindow: View {
                 web.showFile(payload, options: options, findings: shownMarkers, reveal: reveal)
             case .unavailable(let reason):
                 fileUnavailableReason = reason
+                pendingReveal = nil
                 displayedPath = nil
             }
         }
