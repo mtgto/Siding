@@ -29,7 +29,7 @@ nonisolated protocol PendingReviewAPI: Sendable {
     func submit(_ state: PendingReviewState, event: ReviewEvent, body: String) async throws
 }
 
-extension ReviewClient: PendingReviewAPI {
+nonisolated extension ReviewClient: PendingReviewAPI {
     func pendingReviewState(_ ref: PRRef) async throws -> PendingReviewState {
         let variables = PendingStateVariables(owner: ref.owner, name: ref.name, number: ref.number)
         let data = try await graphQL(GraphQLRequest(query: Self.pendingStateDocument, variables: variables), operation: "pendingReviewState")
