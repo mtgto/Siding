@@ -219,7 +219,7 @@ struct ReviewWindow: View {
             switch display {
             case .diff(let payload):
                 fileUnavailableReason = nil
-                web.showFile(payload, options: options)
+                web.showFile(payload, options: options, findings: [], reveal: nil)
             case .unavailable(let reason):
                 fileUnavailableReason = reason
             }

@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildAnnotations } from './annotations.ts';
-import type { FilePayload, ThreadPayload } from './protocol.ts';
+import type { FilePayload, FindingPayload, ThreadPayload } from './protocol.ts';
 
 function thread(id: string, side: 'LEFT' | 'RIGHT', line: number | null): ThreadPayload {
   return { id, side, line, isResolved: false, isOutdated: line == null, comments: [] };
+}
+
+function finding(id: string, side: 'LEFT' | 'RIGHT', line: number, startLine: number | null = null): FindingPayload {
+  return { id, severity: 'must', title: id, side, line, startLine };
 }
 
 function file(overrides: Partial<FilePayload>): FilePayload {
@@ -12,19 +16,39 @@ function file(overrides: Partial<FilePayload>): FilePayload {
 }
 
 test('groups threads on the same side and line into one annotation', () => {
-  const annotations = buildAnnotations(file({ threads: [thread('t1', 'RIGHT', 3), thread('t2', 'RIGHT', 3), thread('t3', 'LEFT', 3)] }));
+  const annotations = buildAnnotations(file({ threads: [thread('t1', 'RIGHT', 3), thread('t2', 'RIGHT', 3), thread('t3', 'LEFT', 3)] }), []);
   assert.equal(annotations.length, 2);
   assert.deepEqual(annotations.map((a) => [a.side, a.lineNumber]), [['additions', 3], ['deletions', 3]]);
   assert.deepEqual(annotations[0].metadata?.threads.map((t) => t.id), ['t1', 't2']);
 });
 
 test('puts outdated threads at the top of the file on the additions side', () => {
-  const annotations = buildAnnotations(file({ outdatedThreads: [thread('o', 'RIGHT', null)] }));
+  const annotations = buildAnnotations(file({ outdatedThreads: [thread('o', 'RIGHT', null)] }), []);
   assert.deepEqual([annotations[0].side, annotations[0].lineNumber, annotations[0].metadata?.kind], ['additions', 0, 'outdated']);
 });
 
 test('puts outdated threads of a deleted file on the deletions side so that they are shown', () => {
   // @pierre/diffs は削除されたファイルでは additions 側のファイル先頭の注釈を描かない
-  const annotations = buildAnnotations(file({ headContent: null, outdatedThreads: [thread('o', 'RIGHT', null)] }));
+  const annotations = buildAnnotations(file({ headContent: null, outdatedThreads: [thread('o', 'RIGHT', null)] }), []);
   assert.deepEqual([annotations[0].side, annotations[0].lineNumber], ['deletions', 0]);
+});
+
+test('merges a thread and a finding on the same line into one annotation', () => {
+  const annotations = buildAnnotations(file({ threads: [thread('t1', 'RIGHT', 3)] }), [finding('f1', 'RIGHT', 3)]);
+  assert.equal(annotations.length, 1);
+  assert.deepEqual([annotations[0].side, annotations[0].lineNumber], ['additions', 3]);
+  const metadata = annotations[0].metadata;
+  assert.equal(metadata?.kind, 'line');
+  assert.deepEqual(metadata?.threads.map((t) => t.id), ['t1']);
+  assert.deepEqual(metadata?.kind === 'line' ? metadata.findings.map((f) => f.id) : null, ['f1']);
+});
+
+test('puts a LEFT finding on the deletions side', () => {
+  const annotations = buildAnnotations(file({}), [finding('f1', 'LEFT', 5)]);
+  assert.deepEqual(annotations.map((a) => [a.side, a.lineNumber]), [['deletions', 5]]);
+});
+
+test('anchors a range finding at its last line', () => {
+  const annotations = buildAnnotations(file({}), [finding('f1', 'RIGHT', 9, 4)]);
+  assert.deepEqual(annotations.map((a) => [a.side, a.lineNumber]), [['additions', 9]]);
 });

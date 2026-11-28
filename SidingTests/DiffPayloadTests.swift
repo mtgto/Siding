@@ -37,4 +37,23 @@ struct DiffPayloadTests {
         #expect(current.map(\.id) == ["current"])
         #expect(outdated.map(\.id) == ["outdated", "lineless"])
     }
+
+    private func finding(line: Int?, startLine: Int? = nil) -> Finding {
+        Finding(id: "f1", severity: .ask, path: "a.rb", line: line, startLine: startLine, side: .left, commit: nil,
+                title: "題名", body: "本文", suggestion: nil, verified: nil, source: .myReview)
+    }
+
+    @Test func encodesFindingWithNullStartLine() throws {
+        let payload = try #require(FindingPayload.from(finding(line: 7)))
+        let json = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+        #expect(json.contains(#""startLine":null"#))
+        #expect(json.contains(#""line":7"#))
+        #expect(json.contains(#""severity":"ask""#))
+        #expect(json.contains(#""side":"LEFT""#))
+        #expect(json.contains(#""id":"f1""#))
+    }
+
+    @Test func fileLevelFindingHasNoPayload() {
+        #expect(FindingPayload.from(finding(line: nil)) == nil)
+    }
 }

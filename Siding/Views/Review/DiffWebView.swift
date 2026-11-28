@@ -12,13 +12,15 @@ nonisolated struct DiffViewOptions: Encodable, Equatable, Sendable {
 }
 
 /// 差分ビュー (DiffView のバンドル) を表示する WebPage と、Swift → JS の呼び出しをまとめる。
-/// JS の準備ができる (`ready` が届く) 前の呼び出しは、準備ができてから最後の 1 つだけ実行する。
+/// JS の準備ができる (`ready` が届く) 前の呼び出しは、準備ができてから種類ごとに最後の 1 つだけ実行する。
 @Observable
 final class DiffWebController {
     let page: WebPage
+    /// 差分のマーカーがクリックされたときに指摘の ID を受け取る
+    @ObservationIgnored var onFindingClicked: (String) -> Void = { _ in }
     private let receiver = MessageReceiver()
     private var isReady = false
-    private var pending: (@MainActor () async -> Void)?
+    private var pending = PendingCalls<@MainActor () async -> Void>()
 
     init() {
         var configuration = WebPage.Configuration()
@@ -30,31 +32,50 @@ final class DiffWebController {
     }
 
     func showOverview(html: String) {
-        perform { [page] in
+        perform(.content) { [page] in
             _ = try? await page.callJavaScript("window.siding.showOverview(html)", arguments: ["html": html])
         }
     }
 
-    func showFile(_ payload: FilePayload, options: DiffViewOptions) {
-        guard let file = Self.json(payload), let options = Self.json(options) else { return }
-        perform { [page] in
-            _ = try? await page.callJavaScript("window.siding.showFile(JSON.parse(file), JSON.parse(options))",
-                                               arguments: ["file": file, "options": options])
+    /// ファイルの差分を表示する。`reveal` があれば、描画のあとにその行までスクロールして強調する
+    func showFile(_ payload: FilePayload, options: DiffViewOptions, findings: [FindingPayload], reveal: LineRef?) {
+        guard let file = Self.json(payload), let options = Self.json(options), let findings = Self.json(findings) else { return }
+        let reveal = reveal.flatMap(Self.json) ?? "null"
+        perform(.content) { [page] in
+            _ = try? await page.callJavaScript(
+                "window.siding.showFile(JSON.parse(file), JSON.parse(options), JSON.parse(findings), JSON.parse(reveal))",
+                arguments: ["file": file, "options": options, "findings": findings, "reveal": reveal])
+        }
+    }
+
+    /// 表示中のファイルの指摘のマーカーだけを差し替える
+    func setFindings(_ findings: [FindingPayload]) {
+        guard let findings = Self.json(findings) else { return }
+        perform(.findings) { [page] in
+            _ = try? await page.callJavaScript("window.siding.setFindings(JSON.parse(findings))", arguments: ["findings": findings])
+        }
+    }
+
+    /// 表示中のファイルの行までスクロールして強調する
+    func revealLine(_ ref: LineRef) {
+        guard let ref = Self.json(ref) else { return }
+        perform(.reveal) { [page] in
+            _ = try? await page.callJavaScript("window.siding.revealLine(JSON.parse(ref))", arguments: ["ref": ref])
         }
     }
 
     func setOptions(_ options: DiffViewOptions) {
         guard let options = Self.json(options) else { return }
-        perform { [page] in
+        perform(.options) { [page] in
             _ = try? await page.callJavaScript("window.siding.setOptions(JSON.parse(options))", arguments: ["options": options])
         }
     }
 
-    private func perform(_ action: @escaping @MainActor () async -> Void) {
+    private func perform(_ kind: PendingCalls<@MainActor () async -> Void>.Kind, _ action: @escaping @MainActor () async -> Void) {
         if isReady {
             Task { await action() }
         } else {
-            pending = action
+            pending.set(kind, action)
         }
     }
 
@@ -62,14 +83,19 @@ final class DiffWebController {
         switch message["type"] as? String {
         case "ready":
             isReady = true
-            if let pending {
-                self.pending = nil
-                Task { await pending() }
+            let actions = pending.drain()
+            // 順番どおりに実行する (内容を表示してから、オプション・マーカー・スクロールを当てる)
+            if !actions.isEmpty {
+                Task {
+                    for action in actions { await action() }
+                }
             }
         case "openURL":
             if let string = message["url"] as? String, let url = URL(string: string) {
                 NSWorkspace.shared.open(url)
             }
+        case "findingClicked":
+            if let id = message["id"] as? String { onFindingClicked(id) }
         case "lineClicked":
             // 行の選択はフェーズ 3 (指摘) で使う。いまはログだけ
             Log.review.debug("line clicked \(String(describing: message), privacy: .public)")

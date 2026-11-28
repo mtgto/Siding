@@ -26,6 +26,22 @@ export interface FilePayload {
   outdatedThreads: ThreadPayload[];
 }
 
+/** 差分の行に付ける指摘 (行のある指摘だけ) */
+export interface FindingPayload {
+  id: string;
+  severity: 'must' | 'ask' | 'nits';
+  title: string;
+  side: 'LEFT' | 'RIGHT';
+  /** 範囲の指摘では最後の行 */
+  line: number;
+  startLine: number | null;
+}
+
+export interface LineRef {
+  side: 'LEFT' | 'RIGHT';
+  line: number;
+}
+
 export interface ViewOptions {
   diffStyle: 'unified' | 'split';
   /** 差分外の行もすべて展開して、ファイル全体を表示する */
@@ -35,5 +51,6 @@ export interface ViewOptions {
 export type OutgoingMessage =
   | { type: 'ready' }
   | { type: 'lineClicked'; path: string; side: 'LEFT' | 'RIGHT'; line: number }
+  | { type: 'findingClicked'; id: string }
   | { type: 'openURL'; url: string }
   | { type: 'error'; message: string };

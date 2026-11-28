@@ -6,6 +6,9 @@
   --bg-subtle: #f6f8fa;
   --accent: #0969da;
   --pending: #9a6700;
+  --must: #cf222e;
+  --ask: #0969da;
+  --nits: #59636e;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -15,6 +18,9 @@
     --bg-subtle: #151b23;
     --accent: #4493f8;
     --pending: #d29922;
+    --must: #ff7b72;
+    --ask: #4493f8;
+    --nits: #9198a1;
   }
 }
 body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; color: var(--fg); }
@@ -37,6 +43,19 @@ a { color: var(--accent); }
 .comment-header { color: var(--muted); font-size: 12px; }
 .badge { border-radius: 10px; padding: 0 6px; font-size: 11px; border: 1px solid currentColor; }
 .badge.pending { color: var(--pending); }
+/* 指摘のマーカー。severity ごとに左の線とバッジの色を分ける */
+.findings { padding: 4px 8px 0; font-family: -apple-system, sans-serif; white-space: normal; }
+.finding {
+  display: block; width: 100%; margin: 4px 0; padding: 4px 8px; text-align: left; cursor: pointer;
+  font: inherit; color: var(--fg); background: var(--bg-subtle);
+  border: 1px solid var(--border); border-left: 4px solid var(--severity); border-radius: 6px;
+}
+.finding:hover { border-color: var(--severity); }
+.finding.must { --severity: var(--must); }
+.finding.ask { --severity: var(--ask); }
+.finding.nits { --severity: var(--nits); }
+.badge.severity { color: var(--severity); font-weight: 600; }
+.finding-range { color: var(--muted); font-size: 12px; }
 
 /* PR の説明を会話のコメントと同じように枠で囲む */
 .overview .body { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; }

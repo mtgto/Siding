@@ -88,3 +88,38 @@ nonisolated struct FilePayload: Encodable, Equatable, Sendable {
         try container.encode(outdatedThreads, forKey: .outdatedThreads)
     }
 }
+
+/// 差分ビューに出す指摘のマーカー。行のある指摘だけ渡す
+nonisolated struct FindingPayload: Encodable, Equatable, Sendable {
+    let id: String
+    let severity: Finding.Severity
+    let title: String
+    let side: DiffSide
+    let line: Int
+    let startLine: Int?
+
+    enum CodingKeys: String, CodingKey { case id, severity, title, side, line, startLine }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(severity, forKey: .severity)
+        try container.encode(title, forKey: .title)
+        try container.encode(side, forKey: .side)
+        try container.encode(line, forKey: .line)
+        try container.encode(startLine, forKey: .startLine)
+    }
+
+    /// ファイル全体への指摘 (`line` がない) は差分の行に付けられないので nil
+    static func from(_ finding: Finding) -> FindingPayload? {
+        guard let line = finding.line else { return nil }
+        return FindingPayload(id: finding.id, severity: finding.severity, title: finding.title, side: finding.side,
+                              line: line, startLine: finding.startLine)
+    }
+}
+
+/// 差分ビューでスクロールして強調する行
+nonisolated struct LineRef: Encodable, Equatable, Sendable {
+    let side: DiffSide
+    let line: Int
+}
