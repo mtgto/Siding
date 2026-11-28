@@ -1,7 +1,8 @@
-import { FileDiff, type DiffLineAnnotation, type FileContents } from '@pierre/diffs';
+import { FileDiff, type FileContents } from '@pierre/diffs';
 import { getOrCreateWorkerPoolSingleton } from '@pierre/diffs/worker';
 import HighlightWorker from '@pierre/diffs/worker/worker.js?worker&inline';
-import type { FilePayload, OutgoingMessage, ThreadPayload, ViewOptions } from './protocol';
+import { buildAnnotations, type Annotation } from './annotations';
+import type { FilePayload, OutgoingMessage, ViewOptions } from './protocol';
 import { renderOutdatedThreads, renderThreads } from './threads';
 import './style.css';
 
@@ -26,9 +27,6 @@ const workerManager = getOrCreateWorkerPoolSingleton({
   highlighterOptions: {},
 });
 
-/** 注釈の metadata。1 行に複数のスレッドが付くことがあるのでまとめる */
-type Annotation = { kind: 'threads'; threads: ThreadPayload[] } | { kind: 'outdated'; threads: ThreadPayload[] };
-
 const root = document.getElementById('root')!;
 let current: { instance: FileDiff<Annotation, unknown>; file: FilePayload } | null = null;
 
@@ -37,25 +35,6 @@ function clear() {
   current = null;
   root.replaceChildren();
   window.scrollTo(0, 0);
-}
-
-function buildAnnotations(file: FilePayload): DiffLineAnnotation<Annotation>[] {
-  const grouped = new Map<string, ThreadPayload[]>();
-  for (const thread of file.threads) {
-    if (thread.line == null) continue;
-    const key = `${thread.side}:${thread.line}`;
-    grouped.set(key, [...(grouped.get(key) ?? []), thread]);
-  }
-  const annotations: DiffLineAnnotation<Annotation>[] = [...grouped.values()].map((threads) => ({
-    side: threads[0].side === 'LEFT' ? 'deletions' : 'additions',
-    lineNumber: threads[0].line!,
-    metadata: { kind: 'threads', threads },
-  }));
-  if (file.outdatedThreads.length > 0) {
-    // lineNumber: 0 はファイル先頭への注釈になる
-    annotations.unshift({ side: 'additions', lineNumber: 0, metadata: { kind: 'outdated', threads: file.outdatedThreads } });
-  }
-  return annotations;
 }
 
 function renderFile(file: FilePayload, options: ViewOptions) {

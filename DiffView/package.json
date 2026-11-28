@@ -3,12 +3,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build"
+    "build": "vite build",
+    "test": "node --test src/*.test.ts"
   },
   "dependencies": {
     "@pierre/diffs": "1.7.2"
   },
   "devDependencies": {
+    "@types/node": "24.19.4",
     "typescript": "7.0.2",
     "vite": "8.4.0"
   }

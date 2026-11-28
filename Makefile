@@ -33,7 +33,7 @@ DMG = $(BUILD_DIR)/Siding-$(VERSION).dmg
 release: dmg
 
 diffview:
-	cd DiffView && npm ci && npx tsc -p . && npm run build
+	cd DiffView && npm ci && npx tsc -p . && npm test && npm run build
 
 archive: diffview
 	xcodebuild archive \
