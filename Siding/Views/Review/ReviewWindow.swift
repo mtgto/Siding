@@ -177,7 +177,8 @@ struct ReviewWindow: View {
             }
 
             if locations.isEmpty {
-                Button("Claude の設定", systemImage: "terminal") {
+                // ツールバーはアイコンだけなので、設定済みの「Claude」トグル (terminal) と見分けられるように設定のアイコンにする
+                Button("Claude の設定", systemImage: "gearshape") {
                     settingsTab = .claude
                     openSettings()
                 }
