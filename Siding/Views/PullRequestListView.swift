@@ -85,7 +85,8 @@ struct PullRequestRow: View {
                     if let decision = pullRequest.reviewDecision {
                         ReviewDecisionIcon(decision: decision)
                     }
-                    Text("\(pullRequest.repository)#\(pullRequest.number)")
+                    // LocalizedStringKey で補間すると番号が "1,000" のように桁区切りされるので verbatim にする
+                    Text(verbatim: "\(pullRequest.repository)#\(pullRequest.number)")
                     if pullRequest.isDraft {
                         Text("Draft")
                             .padding(.horizontal, 4)
