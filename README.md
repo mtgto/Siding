@@ -12,6 +12,14 @@
 2. アプリの設定 (⌘,) で PAT を保存する (Keychain に保存される)
 3. 初回は WebView 内で github.com にログインする (Cookie は保持される)
 
+## 開発
+
+レビューウィンドウの差分ビューは `DiffView/` (npm + vite + `@pierre/diffs`) で作り、`Siding/DiffViewDist/` に出力してアプリのリソースに含める。出力はコミットしないので、アプリをビルドする前に一度作っておく (Node.js が必要)。
+
+```sh
+make diffview
+```
+
 ## 対象の Org / リポジトリ
 
 UserDefaults で絞り込める。両方とも未設定なら全リポジトリが対象で、設定した場合はどちらかに一致するものが対象になる。

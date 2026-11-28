@@ -1,0 +1,39 @@
+:root {
+  color-scheme: light dark;
+  --fg: #1f2328;
+  --muted: #59636e;
+  --border: #d1d9e0;
+  --bg-subtle: #f6f8fa;
+  --accent: #0969da;
+  --pending: #9a6700;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg: #f0f6fc;
+    --muted: #9198a1;
+    --border: #3d444d;
+    --bg-subtle: #151b23;
+    --accent: #4493f8;
+    --pending: #d29922;
+  }
+}
+body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; color: var(--fg); }
+a { color: var(--accent); }
+.file { margin: 0; }
+.overview { padding: 16px 24px; max-width: 960px; }
+.overview h1 { font-size: 22px; margin: 0 0 8px; }
+.overview .meta { color: var(--muted); margin-bottom: 16px; }
+.overview .conversation-item { border: 1px solid var(--border); border-radius: 6px; margin: 16px 0; }
+.overview .conversation-header { background: var(--bg-subtle); padding: 6px 12px; border-bottom: 1px solid var(--border); color: var(--muted); }
+.overview .conversation-body { padding: 8px 12px; }
+.markdown img { max-width: 100%; }
+.markdown pre { background: var(--bg-subtle); padding: 8px; overflow: auto; border-radius: 6px; }
+.markdown code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.threads { padding: 4px 8px; font-family: -apple-system, sans-serif; white-space: normal; }
+.thread, .outdated-threads { border: 1px solid var(--border); border-radius: 6px; margin: 4px 0; background: var(--bg-subtle); }
+.thread summary, .outdated-threads summary { cursor: pointer; padding: 4px 8px; color: var(--muted); }
+.thread.resolved summary { opacity: 0.7; }
+.comment { padding: 6px 12px; border-top: 1px solid var(--border); }
+.comment-header { color: var(--muted); font-size: 12px; }
+.badge { border-radius: 10px; padding: 0 6px; font-size: 11px; border: 1px solid currentColor; }
+.badge.pending { color: var(--pending); }

@@ -8,6 +8,7 @@
 #   別の名前で保存してある場合は make release NOTARY_PROFILE=<名前> で指定する。
 #
 # 使い方:
+#   make diffview  # 差分ビューの JS (Siding/DiffViewDist) を作る。開発時もアプリのビルド前に必要
 #   make release   # build/Siding-<version>.dmg を作る
 #   make clean
 
@@ -27,11 +28,14 @@ SIGN_IDENTITY ?= Developer ID Application
 VERSION = $(shell /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$(APP)/Contents/Info.plist")
 DMG = $(BUILD_DIR)/Siding-$(VERSION).dmg
 
-.PHONY: release archive export dmg clean
+.PHONY: release archive export dmg clean diffview
 
 release: dmg
 
-archive:
+diffview:
+	cd DiffView && npm ci && npx tsc -p . && npm run build
+
+archive: diffview
 	xcodebuild archive \
 		-project $(PROJECT) \
 		-scheme $(SCHEME) \
