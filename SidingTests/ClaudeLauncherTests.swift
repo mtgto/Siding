@@ -76,26 +76,47 @@ struct ClaudeLauncherTests {
         #expect(ClaudeLauncher.terminalArgv(config: k8s, ref: ref, script: "exec claude").contains("-it"))
     }
 
+    private let local = UUID()
+
     @Test func storeCreatesRecordOnceAndMarksStarted() {
         let defaults = makeDefaults()
         let store = ClaudeSessionStore(defaults: defaults)
-        let first = store.record(for: ref)
+        let first = store.record(for: ref, location: local)
         #expect(!first.hasStarted)
-        #expect(store.record(for: ref) == first)
-        store.markStarted(ref)
-        let reloaded = ClaudeSessionStore(defaults: defaults).record(for: ref)
+        #expect(store.record(for: ref, location: local) == first)
+        store.markStarted(ref, location: local)
+        let reloaded = ClaudeSessionStore(defaults: defaults).record(for: ref, location: local)
         #expect(reloaded == ClaudeSessionRecord(sessionID: first.sessionID, hasStarted: true))
         // 別の PR は別のセッション
-        #expect(store.record(for: PRRef(owner: "octo", name: "app", number: 13)).sessionID != first.sessionID)
+        #expect(store.record(for: PRRef(owner: "octo", name: "app", number: 13), location: local).sessionID != first.sessionID)
+    }
+
+    @Test func sessionsAreSeparatePerLocation() {
+        // セッションはそれを作った側の ~/.claude にしかないので、置き場所ごとに分ける
+        let store = ClaudeSessionStore(defaults: makeDefaults())
+        let pod = UUID()
+        store.markStarted(ref, location: local)
+        let podRecord = store.record(for: ref, location: pod)
+        #expect(!podRecord.hasStarted)
+        #expect(podRecord.sessionID != store.record(for: ref, location: local).sessionID)
+    }
+
+    @Test func remembersLastLocationPerPR() {
+        let defaults = makeDefaults()
+        let store = ClaudeSessionStore(defaults: defaults)
+        #expect(store.lastLocation(for: ref) == nil)
+        store.setLastLocation(local, for: ref)
+        #expect(ClaudeSessionStore(defaults: defaults).lastLocation(for: ref) == local)
+        #expect(store.lastLocation(for: PRRef(owner: "octo", name: "app", number: 13)) == nil)
     }
 
     @Test func resetGivesNewSessionID() {
         let defaults = makeDefaults()
         let store = ClaudeSessionStore(defaults: defaults)
-        let first = store.record(for: ref)
-        store.markStarted(ref)
-        store.reset(ref)
-        let after = ClaudeSessionStore(defaults: defaults).record(for: ref)
+        let first = store.record(for: ref, location: local)
+        store.markStarted(ref, location: local)
+        store.reset(ref, location: local)
+        let after = ClaudeSessionStore(defaults: defaults).record(for: ref, location: local)
         #expect(after.sessionID != first.sessionID)
         #expect(!after.hasStarted)
     }

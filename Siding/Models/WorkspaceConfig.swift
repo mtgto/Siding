@@ -2,7 +2,8 @@ import Foundation
 
 /// リポジトリ (`owner/name`) のチェックアウトがどこにあり、Siding の作業ファイルをどこに置くか。
 /// パスはどれもコマンドが実行される側 (ローカルなら Mac、Pod なら Pod の中) のパス。
-nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable {
+/// 同じリポジトリをローカルと Pod の両方に clone していることがあるので、1 つのリポジトリに複数持てる
+nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
     enum Location: Codable, Hashable, Sendable {
         /// Mac のローカルディスク
         case local
@@ -12,6 +13,10 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable {
         case custom(prefix: String)
     }
 
+    /// 置き場所ごとの ID。Claude のセッションの記録のキーに使う
+    var id: UUID
+    /// 置き場所の名前 (「ローカル」「Pod」など)。PR を開くときに選ぶ
+    var name: String
     /// `owner/name`
     var repository: String
     var location: Location
@@ -21,6 +26,39 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable {
     var workRoot: String
     /// worktree を作った直後に worktree の中で実行するコマンド (`pnpm install` など)
     var setupCommand: String?
+
+    /// - Parameter name: 空なら置き場所の種類の名前 (ローカル / Kubernetes / カスタム)
+    init(
+        id: UUID = UUID(), name: String = "", repository: String, location: Location,
+        repositoryPath: String, workRoot: String, setupCommand: String?
+    ) {
+        self.id = id
+        self.name = name.isEmpty ? location.kindLabel : name
+        self.repository = repository
+        self.location = location
+        self.repositoryPath = repositoryPath
+        self.workRoot = workRoot
+        self.setupCommand = setupCommand
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, repository, location, repositoryPath, workRoot, setupCommand
+    }
+
+    /// id と name がなかったころ (置き場所がリポジトリごとに 1 つだった) の保存データも読む
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let location = try c.decode(Location.self, forKey: .location)
+        self.init(
+            id: try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID(),
+            name: try c.decodeIfPresent(String.self, forKey: .name) ?? "",
+            repository: try c.decode(String.self, forKey: .repository),
+            location: location,
+            repositoryPath: try c.decode(String.self, forKey: .repositoryPath),
+            workRoot: try c.decode(String.self, forKey: .workRoot),
+            setupCommand: try c.decodeIfPresent(String.self, forKey: .setupCommand)
+        )
+    }
 
     /// `<workRoot>/<owner>/<name>/pr-<number>`
     func prDirectory(_ ref: PRRef) -> String {
@@ -41,5 +79,16 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable {
     /// ローカルのときの作業ディレクトリの既定値
     static var defaultLocalWorkRoot: String {
         URL.applicationSupportDirectory.appending(path: "Siding/worktrees").path(percentEncoded: false)
+    }
+}
+
+nonisolated extension WorkspaceConfig.Location {
+    /// 種類の名前。置き場所の名前の既定値
+    var kindLabel: String {
+        switch self {
+        case .local: "ローカル"
+        case .kubernetes: "Kubernetes"
+        case .custom: "カスタム"
+        }
     }
 }

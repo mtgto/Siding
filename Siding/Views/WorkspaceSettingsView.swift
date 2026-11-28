@@ -1,39 +1,39 @@
 import SwiftUI
 
-/// 設定ウィンドウの「Claude」タブ。リポジトリごとの置き場所を追加・編集・削除する
+/// 設定ウィンドウの「Claude」タブ。リポジトリの置き場所を追加・編集・削除する。
+/// 同じリポジトリに複数の置き場所 (ローカルと Pod など) を持てる
 struct WorkspaceSettingsView: View {
     @State private var store = WorkspaceConfigStore.shared
-    @State private var selection: String?
-    /// 編集中の設定。新規のときは repository が空
+    @State private var selection: UUID?
     @State private var editing: WorkspaceConfigDraft?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Claude セッションを起動するリポジトリと、そのチェックアウトの置き場所を設定します。設定のないリポジトリでは差分の閲覧だけができます。")
+            Text("Claude セッションを起動するリポジトリと、そのチェックアウトの置き場所を設定します。同じリポジトリに複数の置き場所を設定すると、PR を開いたときにどれを使うか選べます。設定のないリポジトリでは差分の閲覧だけができます。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             List(selection: $selection) {
-                ForEach(store.configs.values.sorted { $0.repository < $1.repository }, id: \.repository) { config in
+                ForEach(sortedConfigs) { config in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(config.repository)
+                        Text(verbatim: "\(config.repository) — \(config.name)")
                         Text(config.location.summary + " — " + config.repositoryPath)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    .tag(config.repository)
+                    .tag(config.id)
                 }
             }
-            .contextMenu(forSelectionType: String.self) { items in
-                if let repository = items.first {
-                    Button("編集…") { edit(repository) }
-                    Button("削除", role: .destructive) { remove(repository) }
+            .contextMenu(forSelectionType: UUID.self) { items in
+                if let id = items.first {
+                    Button("編集…") { edit(id) }
+                    Button("削除", role: .destructive) { remove(id) }
                 }
             } primaryAction: { items in
-                if let repository = items.first { edit(repository) }
+                if let id = items.first { edit(id) }
             }
             .frame(minHeight: 160)
 
@@ -48,24 +48,24 @@ struct WorkspaceSettingsView: View {
         .padding()
         .sheet(item: $editing) { draft in
             WorkspaceConfigEditor(draft: draft) { config in
-                // リポジトリ名を変えたら古い設定は消す
-                if let original = draft.originalRepository, original != config.repository {
-                    store.remove(repository: original)
-                }
                 store.save(config)
-                selection = config.repository
+                selection = config.id
             }
         }
     }
 
-    private func edit(_ repository: String) {
-        guard let config = store.config(for: repository) else { return }
+    private var sortedConfigs: [WorkspaceConfig] {
+        store.configs.values.sorted { ($0.repository, $0.name, $0.id.uuidString) < ($1.repository, $1.name, $1.id.uuidString) }
+    }
+
+    private func edit(_ id: UUID) {
+        guard let config = store.config(id: id) else { return }
         editing = WorkspaceConfigDraft(config)
     }
 
-    private func remove(_ repository: String) {
-        store.remove(repository: repository)
-        if selection == repository { selection = nil }
+    private func remove(_ id: UUID) {
+        store.remove(id: id)
+        if selection == id { selection = nil }
     }
 }
 
@@ -94,9 +94,9 @@ struct WorkspaceConfigDraft: Identifiable {
         }
     }
 
-    let id = UUID()
-    /// 編集前のリポジトリ名。新規なら nil
-    var originalRepository: String?
+    /// 置き場所の id。新規なら新しい id
+    var id = UUID()
+    var name = ""
     var repository = ""
     var kind = Kind.local
     var context = ""
@@ -111,7 +111,8 @@ struct WorkspaceConfigDraft: Identifiable {
     init() {}
 
     init(_ config: WorkspaceConfig) {
-        originalRepository = config.repository
+        id = config.id
+        name = config.name
         repository = config.repository
         repositoryPath = config.repositoryPath
         workRoot = config.workRoot
@@ -157,7 +158,7 @@ struct WorkspaceConfigDraft: Identifiable {
         }
         let setup = Self.trimmed(setupCommand)
         return WorkspaceConfig(
-            repository: repository, location: location,
+            id: id, name: Self.trimmed(name), repository: repository, location: location,
             repositoryPath: repositoryPath, workRoot: workRoot,
             setupCommand: setup.isEmpty ? nil : setup
         )
@@ -173,6 +174,7 @@ private struct WorkspaceConfigEditor: View {
         VStack(spacing: 0) {
             Form {
                 TextField("リポジトリ", text: $draft.repository, prompt: Text("owner/name"))
+                TextField("名前", text: $draft.name, prompt: Text("省略すると種類の名前 (例: ローカル、Pod)"))
                 Picker("置き場所", selection: $draft.kind) {
                     ForEach(WorkspaceConfigDraft.Kind.allCases) { Text($0.label).tag($0) }
                 }

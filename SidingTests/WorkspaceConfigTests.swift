@@ -55,7 +55,7 @@ struct WorkspaceConfigTests {
 
         let reloaded = WorkspaceConfigStore(defaults: defaults)
         for config in configs {
-            #expect(reloaded.config(for: config.repository) == config)
+            #expect(reloaded.config(id: config.id) == config)
         }
         #expect(reloaded.configs.count == configs.count)
     }
@@ -63,10 +63,44 @@ struct WorkspaceConfigTests {
     @Test func removesConfig() {
         let defaults = makeDefaults()
         let store = WorkspaceConfigStore(defaults: defaults)
-        store.save(WorkspaceConfig(repository: "a/b", location: .local, repositoryPath: "/r", workRoot: "/w", setupCommand: nil))
-        store.remove(repository: "a/b")
-        #expect(store.config(for: "a/b") == nil)
-        #expect(WorkspaceConfigStore(defaults: defaults).config(for: "a/b") == nil)
+        let config = WorkspaceConfig(repository: "a/b", location: .local, repositoryPath: "/r", workRoot: "/w", setupCommand: nil)
+        store.save(config)
+        store.remove(id: config.id)
+        #expect(store.configs(for: "a/b").isEmpty)
+        #expect(WorkspaceConfigStore(defaults: defaults).configs(for: "a/b").isEmpty)
+    }
+
+    @Test func keepsSeveralLocationsForOneRepository() {
+        // 同じ monorepo をローカルと Pod の両方に clone している
+        let defaults = makeDefaults()
+        let store = WorkspaceConfigStore(defaults: defaults)
+        let local = WorkspaceConfig(name: "ローカル", repository: "a/mono", location: .local, repositoryPath: "/r", workRoot: "/w", setupCommand: nil)
+        let pod = WorkspaceConfig(
+            name: "Pod", repository: "a/mono",
+            location: .kubernetes(context: "c", namespace: "n", pod: "p-0", container: nil),
+            repositoryPath: "/app", workRoot: "/data", setupCommand: nil
+        )
+        store.save(local)
+        store.save(pod)
+        store.save(WorkspaceConfig(repository: "a/other", location: .local, repositoryPath: "/o", workRoot: "/w", setupCommand: nil))
+        #expect(WorkspaceConfigStore(defaults: defaults).configs(for: "a/mono") == [pod, local])
+
+        // 編集は id で同じものを置き換える
+        var renamed = local
+        renamed.repositoryPath = "/r2"
+        store.save(renamed)
+        #expect(store.configs(for: "a/mono") == [pod, renamed])
+    }
+
+    @Test func decodesConfigsSavedBeforeLocationsHadIDs() throws {
+        let defaults = makeDefaults()
+        let legacy = #"[{"repository":"mtgto\/macSKK","location":{"custom":{"prefix":"container exec -it x"}},"repositoryPath":"\/root\/macSKK","workRoot":"\/root\/siding"}]"#
+        defaults.set(Data(legacy.utf8), forKey: "WorkspaceConfigs")
+        let config = try #require(WorkspaceConfigStore(defaults: defaults).configs(for: "mtgto/macSKK").first)
+        #expect(config.name == "カスタム")
+        #expect(config.workRoot == "/root/siding")
+        // 付けた id は保存されて、次に読んでも同じ (セッションの記録のキーに使うため)
+        #expect(WorkspaceConfigStore(defaults: defaults).config(id: config.id) == config)
     }
 
     @Test func draftRequiresOwnerNameAndKindFields() {
@@ -77,6 +111,10 @@ struct WorkspaceConfigTests {
         #expect(draft.config == nil)
         draft.repository = " octo/app "
         #expect(draft.config?.repository == "octo/app")
+        // 名前が空なら種類の名前にする
+        #expect(draft.config?.name == "ローカル")
+        draft.name = " 手元 "
+        #expect(draft.config?.name == "手元")
         draft.kind = .kubernetes
         draft.context = "ctx"
         draft.namespace = "ns"
@@ -91,7 +129,7 @@ struct WorkspaceConfigTests {
 
     @Test func draftRoundTripsConfig() {
         let config = WorkspaceConfig(
-            repository: "a/k8s",
+            name: "Pod", repository: "a/k8s",
             location: .kubernetes(context: "ctx", namespace: "ns", pod: "foo-0", container: "app"),
             repositoryPath: "/app", workRoot: "/data", setupCommand: "bundle install"
         )

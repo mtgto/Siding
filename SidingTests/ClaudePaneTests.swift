@@ -92,16 +92,16 @@ struct ClaudePaneTests {
         #expect(script.contains("https://github.com/octo/app/pull/12 をレビューして"))
         #expect(launch.environment["PATH"] == "/usr/bin:/bin")
         #expect(launch.environment["TERM"] == "xterm-256color")
-        #expect(h.sessions.record(for: ref).hasStarted)
+        #expect(h.sessions.record(for: ref, location: config.id).hasStarted)
     }
 
     @Test func secondStartResumes() async throws {
         let sessions = makeSessions()
-        sessions.markStarted(ref)
+        sessions.markStarted(ref, location: config.id)
         let h = harness(config: config, sessions: sessions)
         await h.pane.start()
         let script = try #require(h.terminals.first?.launch.args.last)
-        #expect(script.contains("--resume \(sessions.record(for: ref).sessionID.uuidString.lowercased())"))
+        #expect(script.contains("--resume \(sessions.record(for: ref, location: config.id).sessionID.uuidString.lowercased())"))
         #expect(!script.contains("をレビューして"))
     }
 
@@ -137,8 +137,8 @@ struct ClaudePaneTests {
 
     @Test func quickFailureAfterResumeOffersNewSession() async throws {
         let sessions = makeSessions()
-        sessions.markStarted(ref)
-        let oldID = sessions.record(for: ref).sessionID
+        sessions.markStarted(ref, location: config.id)
+        let oldID = sessions.record(for: ref, location: config.id).sessionID
         let h = harness(config: config, stdout: "up-to-date\n", sessions: sessions)
         await h.pane.start()
         h.now += 2
@@ -147,7 +147,7 @@ struct ClaudePaneTests {
         #expect(h.pane.sessionMayBeMissing)
 
         await h.pane.startNewSession()
-        #expect(sessions.record(for: ref).sessionID != oldID)
+        #expect(sessions.record(for: ref, location: config.id).sessionID != oldID)
         let script = try #require(h.terminals.last?.launch.args.last)
         #expect(script.contains("--session-id"))
         #expect(h.pane.state == .running)
@@ -156,7 +156,7 @@ struct ClaudePaneTests {
 
     @Test func laterDisconnectOnlyOffersReconnect() async throws {
         let sessions = makeSessions()
-        sessions.markStarted(ref)
+        sessions.markStarted(ref, location: config.id)
         let h = harness(config: config, stdout: "up-to-date\n", sessions: sessions)
         await h.pane.start()
         h.now += 60

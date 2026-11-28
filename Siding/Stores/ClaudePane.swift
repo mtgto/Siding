@@ -115,7 +115,7 @@ final class ClaudePane {
         env["COLORTERM"] = "truecolor"
         env["LANG"] = env["LANG"] ?? "ja_JP.UTF-8"
 
-        let record = sessions.record(for: ref)
+        let record = sessions.record(for: ref, location: config.id)
         let script = ClaudeLauncher.command(
             record: record,
             systemPrompt: ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config),
@@ -130,7 +130,7 @@ final class ClaudePane {
         launchedWithResume = record.hasStarted
         launchedAt = now()
         terminal = makeTerminal(TerminalLaunch(executable: executable, args: Array(argv.dropFirst()), environment: env), self)
-        sessions.markStarted(ref)
+        sessions.markStarted(ref, location: config.id)
         state = .running
     }
 
@@ -159,7 +159,7 @@ final class ClaudePane {
     /// `--resume` できなかったときに、新しいセッションで起動し直す
     func startNewSession() async {
         stopTerminal()
-        sessions.reset(ref)
+        if let config { sessions.reset(ref, location: config.id) }
         begin()
         await waitForStart()
     }

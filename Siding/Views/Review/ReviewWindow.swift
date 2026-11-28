@@ -11,6 +11,8 @@ struct ReviewWindow: View {
     /// この PR の Claude Code セッション。再読み込みしても作り直さない
     @State private var claude: ClaudePane?
     @State private var workspaceConfigs = WorkspaceConfigStore.shared
+    /// このウィンドウで選んだ置き場所。置き場所が複数あるリポジトリでは、開くたびに選ぶ
+    @State private var chosenLocation: UUID?
     @Environment(\.openURL) private var openURL
     @Environment(\.openSettings) private var openSettings
     @AppStorage("ReviewShowsClaude") private var showsClaude = true
@@ -38,8 +40,26 @@ struct ReviewWindow: View {
             .onDisappear { claude?.stop() }
     }
 
+    /// このリポジトリの置き場所 (名前順)
+    private var locations: [WorkspaceConfig] {
+        workspaceConfigs.configs(for: ref.repository)
+    }
+
+    /// Claude を起動する置き場所。1 つだけならそれを使い、複数あれば選んだもの (選ぶまでは nil)
     private var workspaceConfig: WorkspaceConfig? {
-        workspaceConfigs.config(for: ref.repository)
+        let locations = locations
+        if locations.count == 1 { return locations[0] }
+        return locations.first { $0.id == chosenLocation }
+    }
+
+    /// 置き場所が複数あって、まだ選んでいない
+    private var needsLocationChoice: Bool {
+        locations.count > 1 && workspaceConfig == nil
+    }
+
+    private func choose(_ location: WorkspaceConfig) {
+        chosenLocation = location.id
+        ClaudeSessionStore.shared.setLastLocation(location.id, for: ref)
     }
 
     /// 置き場所の設定があれば Claude のペインを作って起動する。設定が変わったら作り直す。
@@ -94,9 +114,21 @@ struct ReviewWindow: View {
                         }
                     }
                     .frame(minHeight: 200)
-                if showsClaude, let claude, claude.state != .notConfigured {
-                    ClaudePaneView(pane: claude)
+                if showsClaude {
+                    if needsLocationChoice {
+                        ClaudeLocationChooser(
+                            locations: locations,
+                            lastUsed: ClaudeSessionStore.shared.lastLocation(for: ref),
+                            choose: choose
+                        )
+                        .ignoresSafeArea(.container, edges: .top)
                         .frame(minHeight: 120, idealHeight: 320)
+                    } else if let claude, claude.state != .notConfigured {
+                        ClaudePaneView(pane: claude)
+                            // 下のペインにもツールバーの分の上の余白が付いて、ターミナルの上に空きができるので無視する
+                            .ignoresSafeArea(.container, edges: .top)
+                            .frame(minHeight: 120, idealHeight: 320)
+                    }
                 }
             }
         }
@@ -132,7 +164,19 @@ struct ReviewWindow: View {
 
             Button("再読み込み", systemImage: "arrow.clockwise") { Task { await load(session) } }
 
-            if workspaceConfig == nil {
+            if locations.count > 1 {
+                Menu("置き場所", systemImage: "externaldrive.connected.to.line.below") {
+                    ForEach(locations) { location in
+                        Toggle(location.name, isOn: Binding(
+                            get: { workspaceConfig?.id == location.id },
+                            set: { if $0 { choose(location) } }
+                        ))
+                    }
+                }
+                .help("Claude を起動する置き場所を切り替える (切り替えると、その置き場所のセッションで起動し直す)")
+            }
+
+            if locations.isEmpty {
                 Button("Claude の設定", systemImage: "terminal") {
                     settingsTab = .claude
                     openSettings()

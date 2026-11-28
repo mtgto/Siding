@@ -131,3 +131,31 @@ struct ClaudePaneView: View {
             .background(.bar)
     }
 }
+
+/// 置き場所が複数あるリポジトリで、Claude をどこで起動するかを選ぶ。前回使った置き場所を既定のボタンにする
+struct ClaudeLocationChooser: View {
+    let locations: [WorkspaceConfig]
+    let lastUsed: UUID?
+    let choose: (WorkspaceConfig) -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("Claude を起動する置き場所を選んでください")
+                .font(.headline)
+            HStack {
+                ForEach(locations) { location in
+                    if location.id == lastUsed {
+                        Button(location.name) { choose(location) }
+                            .keyboardShortcut(.defaultAction)
+                            .buttonStyle(.borderedProminent)
+                            .help("前回使った置き場所: \(location.location.summary)")
+                    } else {
+                        Button(location.name) { choose(location) }
+                            .help(location.location.summary)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
