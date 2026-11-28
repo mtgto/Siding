@@ -15,11 +15,19 @@ final class FakePendingReviewAPI: PendingReviewAPI {
 
     let state: PendingReviewState
     let addThreadError: GitHubError?
+    /// true なら submit は release() まで戻らない
+    let holdSubmit: Bool
     private let received = Mutex<[Call]>([])
+    private let submitContinuation = Mutex<CheckedContinuation<Void, Never>?>(nil)
 
-    init(state: PendingReviewState, addThreadError: GitHubError? = nil) {
+    init(state: PendingReviewState, addThreadError: GitHubError? = nil, holdSubmit: Bool = false) {
         self.state = state
         self.addThreadError = addThreadError
+        self.holdSubmit = holdSubmit
+    }
+
+    func releaseSubmit() {
+        submitContinuation.withLock { $0.take() }?.resume()
     }
 
     var calls: [Call] { received.withLock { $0 } }
@@ -45,7 +53,14 @@ final class FakePendingReviewAPI: PendingReviewAPI {
     }
 
     func submit(_ state: PendingReviewState, event: ReviewEvent, body: String) async throws {
-        received.withLock { $0.append(.submit(state, event: event, body: body)) }
+        guard holdSubmit else {
+            received.withLock { $0.append(.submit(state, event: event, body: body)) }
+            return
+        }
+        await withCheckedContinuation { continuation in
+            submitContinuation.withLock { $0 = continuation }
+            received.withLock { $0.append(.submit(state, event: event, body: body)) }
+        }
     }
 }
 
@@ -357,7 +372,9 @@ struct FindingListTests {
             try await list.queue(id, body: "b", headSHA: head)
         }
         let callCount = api.calls.count
-        list.reconcile(threads: [thread(commentID: "C-a.swift", isPending: false), thread(commentID: "C-b.swift", isPending: true)])
+        list.reconcile(
+            threads: [thread(commentID: "C-a.swift", isPending: false), thread(commentID: "C-b.swift", isPending: true)],
+            fetchedAt: Date(timeIntervalSince1970: 0))
         #expect(api.calls.count == callCount)
         #expect(list.record.decisions["f1"]?.state == .submitted)
         #expect(list.record.decisions["f2"]?.state == .queued)
@@ -367,5 +384,53 @@ struct FindingListTests {
         #expect(undone["id"] as? String == "f3")
         #expect(undone["reason"] as? String == "missing-on-github")
         #expect(FindingRecordStore.load(from: recordURL) == list.record)
+    }
+
+    @Test func reconcileSkipsDecisionsNewerThanSnapshot() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list(api: withReview())
+        list.ingest(file([entry("f1")]))
+        try await list.queue("f1", body: "b", headSHA: head)
+        // 積む前に取ったスナップショットには載っていない
+        list.reconcile(threads: [], fetchedAt: Date(timeIntervalSince1970: -1))
+        #expect(list.record.decisions["f1"]?.state == .queued)
+        #expect(!logTypes().contains("finding_undone"))
+    }
+
+    @Test func secondSubmitWhileSubmittingIsNoOp() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = FakePendingReviewAPI(
+            state: PendingReviewState(pullRequestID: "PR1", review: nil), holdSubmit: true)
+        let list = list(api: api)
+        let first = Task { try await list.submit(event: .approve, body: "") }
+        while !api.calls.contains(where: { if case .submit = $0 { true } else { false } }) {
+            await Task.yield()
+        }
+        #expect(list.isSubmitting)
+        try await list.submit(event: .approve, body: "")
+        api.releaseSubmit()
+        try await first.value
+        #expect(api.calls.filter { if case .submit = $0 { true } else { false } }.count == 1)
+        #expect(api.calls.filter { $0 == .state }.count == 1)
+        #expect(!list.isSubmitting)
+    }
+
+    @Test func shortSHAOfHeadIsNotStale() throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        let sha = "0123456789abcdef0123456789abcdef01234567"
+        list.ingest(file([entry("f1", commit: "0123456"), entry("f2", commit: "fedcba9"), entry("f3", commit: "012345")]))
+        let byID = Dictionary(uniqueKeysWithValues: list.findings.map { ($0.id, $0) })
+        #expect(!list.isStale(try #require(byID["f1"]), headSHA: sha))
+        #expect(list.isStale(try #require(byID["f2"]), headSHA: sha))
+        // 7 文字より短いものは同じコミットとみなさない
+        #expect(list.isStale(try #require(byID["f3"]), headSHA: sha))
+    }
+
+    @Test func undecidedTiesBreakByID() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        list.ingest(file([entry("f2"), entry("f3"), entry("f1")]))
+        #expect(list.undecided.map(\.id) == ["f1", "f2", "f3"])
     }
 }

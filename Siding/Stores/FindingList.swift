@@ -33,6 +33,8 @@ final class FindingList {
     private(set) var problem: Problem?
     /// GitHub に書き込み中の指摘 ID
     private(set) var busyIDs: Set<String> = []
+    /// レビューを送信中 (2 回目の送信で別のレビューを作らないように)
+    private(set) var isSubmitting = false
 
     private let source: any FindingsSource
     /// 呼ぶたびにトークンを読み直す (`ReviewSession` と同じ)。nil ならトークンが未設定
@@ -71,7 +73,8 @@ final class FindingList {
         findings.filter { record.decisions[$0.id] == nil }.sorted { a, b in
             if a.severity != b.severity { return a.severity < b.severity }
             if a.path != b.path { return a.path < b.path }
-            return (a.line ?? 0) < (b.line ?? 0)
+            if a.line != b.line { return (a.line ?? 0) < (b.line ?? 0) }
+            return a.id < b.id
         }
     }
 
@@ -92,6 +95,8 @@ final class FindingList {
 
     func isStale(_ finding: Finding, headSHA: String) -> Bool {
         guard let commit = finding.commit else { return false }
+        // Claude が同じコミットの短い SHA を書くことがある
+        if commit.count >= 7 && headSHA.hasPrefix(commit) { return false }
         return commit != headSHA
     }
 
@@ -242,7 +247,10 @@ final class FindingList {
     }
 
     func submit(event: ReviewEvent, body: String) async throws {
+        guard !isSubmitting else { return }
         guard let api = makeAPI() else { throw FindingListError.noToken }
+        isSubmitting = true
+        defer { isSubmitting = false }
         let state = try await api.pendingReviewState(ref)
         try await api.submit(state, event: event, body: body)
 
@@ -254,12 +262,13 @@ final class FindingList {
         append(.reviewSubmitted(event: event, body: body, queuedIDs: queuedIDs))
     }
 
-    /// GitHub のスレッドに合わせて `.queued` の決定を直す。GitHub には書き込まない
-    func reconcile(threads: [ReviewThread]) {
+    /// GitHub のスレッドに合わせて `.queued` の決定を直す。GitHub には書き込まない。
+    /// - Parameter fetchedAt: threads を取りに行った時刻。これより後に積んだ決定はスナップショットに載っていないので触らない
+    func reconcile(threads: [ReviewThread], fetchedAt: Date) {
         let comments = Dictionary(
             threads.flatMap(\.comments).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var changed = false
-        for (id, decision) in record.decisions where decision.state == .queued && !busyIDs.contains(id) {
+        for (id, decision) in record.decisions where decision.state == .queued && !busyIDs.contains(id) && decision.decidedAt <= fetchedAt {
             if let commentID = decision.commentID, let comment = comments[commentID] {
                 if !comment.isPending {
                     record.decisions[id]?.state = .submitted
