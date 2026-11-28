@@ -88,7 +88,7 @@ struct ClaudePaneTests {
         #expect(launch.executable == "/bin/sh")
         #expect(launch.args.first == "-lc")
         let script = try #require(launch.args.last)
-        #expect(script.contains("cd '/w/octo/app/pr-12/worktree' && exec claude --session-id"))
+        #expect(script.contains("cd '/w/octo/app/pr-12/worktree' && exec claude --model haiku --session-id"))
         #expect(script.contains("https://github.com/octo/app/pull/12 をレビューして"))
         #expect(launch.environment["PATH"] == "/usr/bin:/bin")
         #expect(launch.environment["TERM"] == "xterm-256color")

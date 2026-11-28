@@ -76,6 +76,8 @@ defaults write net.mtgto.Siding NotificationsSinceDays -int 14
 - macSKK の Ctrl+J (かな入力への切り替え) をターミナルが先に受け取って改行になる。Karabiner-Elements で Ctrl+J を「かな」キーに割り当てれば回避できる。アプリ側で直すなら `NSEvent.addLocalMonitorForEvents` で拾って `inputContext?.handleEvent` に渡す
 - `kubectl exec` 越しの起動と EKS の認証は未確認 (仕事の環境で確認する)
 - SwiftTerm 2.0.0 が出たら依存を 2.0.0 以上に上げる
+- Claude の起動オプション (モデルなど) を選べるようにする。いまは試している間の暫定で `--model haiku` 固定 (`ClaudeLauncher.model`)
+- (優先度低) 置き場所の設定で、リポジトリのパスと作業ディレクトリを手で入力せず、ローカルなら NSOpenPanel で git リポジトリのディレクトリを選べるようにする
 
 ## 配布用 DMG の作成
 

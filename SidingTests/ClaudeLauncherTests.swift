@@ -28,13 +28,13 @@ struct ClaudeLauncherTests {
     @Test func firstLaunchUsesSessionIDAndInitialPrompt() {
         let record = ClaudeSessionRecord(sessionID: sessionID, hasStarted: false)
         let script = ClaudeLauncher.command(record: record, systemPrompt: "SYS", initialPrompt: "INIT")
-        #expect(script == "exec claude --session-id 6f9619ff-8b86-d011-b42d-00c04fc964ff --append-system-prompt 'SYS' 'INIT'")
+        #expect(script == "exec claude --model haiku --session-id 6f9619ff-8b86-d011-b42d-00c04fc964ff --append-system-prompt 'SYS' 'INIT'")
     }
 
     @Test func laterLaunchResumesWithoutInitialPrompt() {
         let record = ClaudeSessionRecord(sessionID: sessionID, hasStarted: true)
         let script = ClaudeLauncher.command(record: record, systemPrompt: "SYS", initialPrompt: "INIT")
-        #expect(script == "exec claude --resume 6f9619ff-8b86-d011-b42d-00c04fc964ff --append-system-prompt 'SYS'")
+        #expect(script == "exec claude --model haiku --resume 6f9619ff-8b86-d011-b42d-00c04fc964ff --append-system-prompt 'SYS'")
     }
 
     @Test func systemPromptContainsFindingsPathAndNoPostRule() {
@@ -64,7 +64,7 @@ struct ClaudeLauncherTests {
         let result = try await ProcessRunner(environment: ProcessInfo.processInfo.environment).run(["/bin/sh", "-c", script])
         #expect(result.status == 0)
         let args = result.stdout.split(separator: "\0", omittingEmptySubsequences: false).dropLast().map(String.init)
-        #expect(args == ["--session-id", sessionID.uuidString.lowercased(), "--append-system-prompt", system, initial])
+        #expect(args == ["--model", "haiku", "--session-id", sessionID.uuidString.lowercased(), "--append-system-prompt", system, initial])
     }
 
     @Test func terminalArgvChangesToWorktree() {

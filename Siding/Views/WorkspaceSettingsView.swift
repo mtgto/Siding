@@ -202,16 +202,22 @@ private struct WorkspaceConfigEditor: View {
                 }
 
                 Section {
-                    TextField("リポジトリのパス", text: $draft.repositoryPath)
-                    TextField("作業ディレクトリ", text: $draft.workRoot)
+                    TextField("リポジトリのパス", text: $draft.repositoryPath, prompt: Text(draft.kind == .local ? "/Users/you/src/app" : "/app"))
+                    TextField("作業ディレクトリ", text: $draft.workRoot, prompt: Text(draft.kind == .local ? "" : "/data/siding"))
                     TextField("初期化コマンド", text: $draft.setupCommand, prompt: Text("省略可 (例: pnpm install)"))
                         .font(.body.monospaced())
                 } footer: {
-                    Text(draft.kind == .local
-                         ? "パスは Mac 上のパスです。PR ごとの worktree は「作業ディレクトリ/owner/name/pr-番号/worktree」に作ります。"
-                         : "パスはコンテナ (Pod) の中のパスです。作業ディレクトリは永続ボリュームの上を指定してください。")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("リポジトリのパス: このリポジトリを git clone したディレクトリ。Siding はここから PR の head を fetch するだけで、チェックアウトは変えません。")
+                        Text("作業ディレクトリ: Siding が PR ごとの worktree (作業ディレクトリ/owner/name/pr-番号/worktree) と指摘ファイルを作るディレクトリ。リポジトリの外を指定してください。")
+                        Text("初期化コマンド: worktree を作った直後に、worktree の中で 1 回だけ実行します。")
+                        Text(draft.kind == .local
+                             ? "パスはどれも Mac 上のパスです。"
+                             : "パスはどれもコンテナ (Pod) の中のパスです。作業ディレクトリは永続ボリュームの上を指定してください。")
+                    }
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .formStyle(.grouped)
@@ -230,6 +236,7 @@ private struct WorkspaceConfigEditor: View {
             }
             .padding()
         }
-        .frame(width: 520)
+        // 下の説明まで見えるように高さを取る (Kubernetes は欄が多い)
+        .frame(width: 560, height: 640)
     }
 }

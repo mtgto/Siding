@@ -51,11 +51,15 @@ nonisolated enum ClaudeLauncher {
         "\(detail.htmlURL.absoluteString) をレビューして。指摘は追加の指示どおり指摘ファイルにも書き出して"
     }
 
+    /// 起動するモデル。PR を開くとすぐにレビューが走るので、試している間は安いモデルにしておく。
+    /// 起動オプションを選べるようにするのは README の TODO
+    static let model = "haiku"
+
     /// 起動するスクリプト。初回は `--session-id` と依頼文、2 回目以降は `--resume` で同じ会話に戻る
     /// - Parameter executable: テストで `claude` の代わりに使うコマンド
     static func command(record: ClaudeSessionRecord, systemPrompt: String, initialPrompt: String?, executable: String = "claude") -> String {
         let id = record.sessionID.uuidString.lowercased()
-        var words = ["exec", executable]
+        var words = ["exec", executable, "--model", model]
         words += record.hasStarted ? ["--resume", id] : ["--session-id", id]
         words += ["--append-system-prompt", ShellQuote.quote(systemPrompt)]
         if !record.hasStarted, let initialPrompt {
