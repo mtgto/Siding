@@ -46,4 +46,25 @@ struct FindingRecordStoreTests {
         try Data("not json".utf8).write(to: url)
         #expect(FindingRecordStore.load(from: url) == FindingRecord())
     }
+
+    @Test func decodesPhase3RecordWithoutSeenAt() throws {
+        let root = tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = root.appending(path: "phase3.json")
+        // フェーズ 3 で保存した形 (threadSeenAt なし)。decidedAt は 2001 年からの秒数
+        try Data("""
+        {"decisions": {"f1": {"state": "submitted",
+          "finding": {"id": "f1", "severity": "ask", "path": "a.swift", "line": 10, "side": "RIGHT",
+                      "title": "T", "body": "B", "source": "user"},
+          "postedBody": "本文", "commentID": "C1", "reviewID": "R1", "decidedAt": 780000000}},
+         "seenIDs": ["f1"]}
+        """.utf8).write(to: url)
+        let record = FindingRecordStore.load(from: url)
+        let decision = try #require(record.decisions["f1"])
+        #expect(decision.state == .submitted)
+        #expect(decision.commentID == "C1")
+        #expect(decision.threadSeenAt == nil)
+        #expect(record.seenIDs == ["f1"])
+    }
 }

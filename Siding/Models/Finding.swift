@@ -35,10 +35,17 @@ nonisolated struct Finding: Codable, Hashable, Sendable, Identifiable {
     let verified: String?
     let source: Source
     var fixStatus: FixStatus? = nil
+    /// 送信済みの指摘の追従で Claude が書く、スレッドの状況の判定
+    var followUp: String? = nil
+    /// `followUp` を判定した時点のコミット
+    var followUpCommit: String? = nil
+    /// 返信の下書き。利用者が確認してから積む
+    var replyDraft: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, severity, path, line, startLine = "start_line", side, commit, title, body, suggestion, verified, source
         case fixStatus = "fix_status"
+        case followUp = "follow_up", followUpCommit = "follow_up_commit", replyDraft = "reply_draft"
     }
 }
 
@@ -134,7 +141,9 @@ nonisolated enum FindingsFile {
             commit: dict["commit"] as? String, title: title, body: body,
             suggestion: nonEmpty(dict["suggestion"]), verified: nonEmpty(dict["verified"]), source: source,
             // 書き間違いで指摘ごと捨てないように、知らない値は無視する
-            fixStatus: (dict["fix_status"] as? String).flatMap(Finding.FixStatus.init(rawValue:))))
+            fixStatus: (dict["fix_status"] as? String).flatMap(Finding.FixStatus.init(rawValue:)),
+            followUp: nonEmpty(dict["follow_up"]), followUpCommit: nonEmpty(dict["follow_up_commit"]),
+            replyDraft: nonEmpty(dict["reply_draft"])))
     }
 
     /// 空の文字列は書いていないのと同じに扱う (試している間に Claude が空にすることがある)

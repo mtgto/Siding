@@ -20,6 +20,8 @@ nonisolated struct FindingDecision: Codable, Equatable, Sendable {
     var commentID: String?
     var reviewID: String?
     var decidedAt: Date
+    /// スレッドを最後に見た時点の最新コメントの時刻 (GitHub の時刻。フェーズ 3 の記録にはない)
+    var threadSeenAt: Date? = nil
 }
 
 /// レビュー送信時のイベント (GitHub の `PullRequestReviewEvent`)

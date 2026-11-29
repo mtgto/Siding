@@ -43,6 +43,22 @@ struct FindingTests {
         #expect(result.findings.map(\.fixStatus) == [.trying, .failed, nil, nil])
     }
 
+    @Test func parsesFollowUpFields() throws {
+        let result = try parse("""
+        {"findings": [
+          {"id": "f1", "severity": "must", "path": "a", "line": 1, "title": "T", "body": "B",
+           "follow_up": "直っている", "follow_up_commit": "abc123", "reply_draft": "修正しました"},
+          {"id": "f2", "severity": "must", "path": "a", "line": 1, "title": "T", "body": "B"},
+          {"id": "f3", "severity": "must", "path": "a", "line": 1, "title": "T", "body": "B",
+           "follow_up": "  ", "follow_up_commit": "", "reply_draft": "\\n"}
+        ]}
+        """)
+        #expect(result.problems.isEmpty)
+        #expect(result.findings.map(\.followUp) == ["直っている", nil, nil])
+        #expect(result.findings.map(\.followUpCommit) == ["abc123", nil, nil])
+        #expect(result.findings.map(\.replyDraft) == ["修正しました", nil, nil])
+    }
+
     @Test func emptySuggestionAndVerifiedAreAbsent() throws {
         let result = try parse("""
         {"findings": [{"id": "f1", "severity": "must", "path": "a", "line": 1, "title": "T", "body": "B",
