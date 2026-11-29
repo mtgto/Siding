@@ -149,6 +149,18 @@ struct ClaudeLauncherTests {
         #expect(prompt.contains("GitHub には投稿しない"))
     }
 
+    /// Claude のセッションが古いシステムプロンプトのまま (summary の形を知らない) でも書けるように、依頼文に形を書く
+    @Test(arguments: [true, false])
+    func summaryPromptSpellsOutSummaryShape(withItems: Bool) {
+        let url = URL(string: "https://github.com/octo/app/pull/12#discussion_r1")!
+        let prompt = ClaudeLauncher.summaryPrompt(items: withItems ? [(finding(title: "T"), url)] : [], headSHA: "abc123")
+        #expect(prompt.contains(#""verdict": "merge | fix_first | discuss""#))
+        #expect(prompt.contains(#""reason""#))
+        #expect(prompt.contains(#""checks""#))
+        #expect(prompt.contains(#""commit": "abc123""#))
+        #expect(prompt.contains("オブジェクト"))
+    }
+
     @Test func summaryPromptWithoutItemsIsOneLineEvenWithControlCharactersInHeadSHA() {
         let prompt = ClaudeLauncher.summaryPrompt(items: [], headSHA: "fff\n000\u{1B}")
         #expect(!prompt.contains("\n") && !prompt.contains("\r") && !prompt.contains("\u{1B}"))

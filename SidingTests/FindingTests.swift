@@ -178,6 +178,12 @@ struct FindingTests {
         #expect(result.problems.isEmpty)
     }
 
+    @Test func summaryWrittenAsTextNamesTheExpectedShape() throws {
+        // Claude が総評を文章 1 本で書いたとき。「Claude に書き直しを頼む」の依頼文にこの理由が入るので、直し方が分かる文にする
+        let result = try parse(#"{"summary": "マージしてよい", "findings": []}"#)
+        #expect(result.problems == ["総評: summary が verdict / reason / checks / commit を持つオブジェクトではありません"])
+    }
+
     @Test(arguments: [
         #"{"verdict": "approve", "reason": "R", "commit": "c"}"#,
         #"{"verdict": "merge", "reason": "", "commit": "c"}"#,

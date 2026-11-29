@@ -110,7 +110,9 @@ nonisolated enum FindingsFile {
     private static func validateSummary(_ raw: Any) -> Result<ReviewSummary, Reason> {
         func fail(_ message: String) -> Result<ReviewSummary, Reason> { .failure(Reason(message: message)) }
 
-        guard let dict = raw as? [String: Any] else { return fail("オブジェクトではありません") }
+        guard let dict = raw as? [String: Any] else {
+            return fail("summary が verdict / reason / checks / commit を持つオブジェクトではありません")
+        }
         guard let verdict = (dict["verdict"] as? String).flatMap(ReviewSummary.Verdict.init(rawValue:)) else {
             return fail("verdict が merge / fix_first / discuss ではありません")
         }
