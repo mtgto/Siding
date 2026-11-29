@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vite-plus/test';
 import { buildAnnotations } from './annotations.ts';
 import type { FilePayload, FindingPayload, ThreadPayload } from './protocol.ts';
 
@@ -8,7 +8,20 @@ function thread(id: string, side: 'LEFT' | 'RIGHT', line: number | null): Thread
 }
 
 function finding(id: string, side: 'LEFT' | 'RIGHT', line: number, startLine: number | null = null): FindingPayload {
-  return { id, severity: 'must', title: id, side, line, startLine, body: '', suggestion: null, verified: null, fixProgress: 'none', isStale: false, canAskClaude: true };
+  return {
+    id,
+    severity: 'must',
+    title: id,
+    side,
+    line,
+    startLine,
+    body: '',
+    suggestion: null,
+    verified: null,
+    fixProgress: 'none',
+    isStale: false,
+    canAskClaude: true,
+  };
 }
 
 function file(overrides: Partial<FilePayload>): FilePayload {
@@ -16,10 +29,22 @@ function file(overrides: Partial<FilePayload>): FilePayload {
 }
 
 test('groups threads on the same side and line into one annotation', () => {
-  const annotations = buildAnnotations(file({ threads: [thread('t1', 'RIGHT', 3), thread('t2', 'RIGHT', 3), thread('t3', 'LEFT', 3)] }), []);
+  const annotations = buildAnnotations(
+    file({ threads: [thread('t1', 'RIGHT', 3), thread('t2', 'RIGHT', 3), thread('t3', 'LEFT', 3)] }),
+    [],
+  );
   assert.equal(annotations.length, 2);
-  assert.deepEqual(annotations.map((a) => [a.side, a.lineNumber]), [['additions', 3], ['deletions', 3]]);
-  assert.deepEqual(annotations[0].metadata?.threads.map((t) => t.id), ['t1', 't2']);
+  assert.deepEqual(
+    annotations.map((a) => [a.side, a.lineNumber]),
+    [
+      ['additions', 3],
+      ['deletions', 3],
+    ],
+  );
+  assert.deepEqual(
+    annotations[0].metadata?.threads.map((t) => t.id),
+    ['t1', 't2'],
+  );
 });
 
 test('puts outdated threads at the top of the file on the additions side', () => {
@@ -39,16 +64,25 @@ test('merges a thread and a finding on the same line into one annotation', () =>
   assert.deepEqual([annotations[0].side, annotations[0].lineNumber], ['additions', 3]);
   const metadata = annotations[0].metadata;
   assert.equal(metadata?.kind, 'line');
-  assert.deepEqual(metadata?.threads.map((t) => t.id), ['t1']);
+  assert.deepEqual(
+    metadata?.threads.map((t) => t.id),
+    ['t1'],
+  );
   assert.deepEqual(metadata?.kind === 'line' ? metadata.findings.map((f) => f.id) : null, ['f1']);
 });
 
 test('puts a LEFT finding on the deletions side', () => {
   const annotations = buildAnnotations(file({}), [finding('f1', 'LEFT', 5)]);
-  assert.deepEqual(annotations.map((a) => [a.side, a.lineNumber]), [['deletions', 5]]);
+  assert.deepEqual(
+    annotations.map((a) => [a.side, a.lineNumber]),
+    [['deletions', 5]],
+  );
 });
 
 test('anchors a range finding at its last line', () => {
   const annotations = buildAnnotations(file({}), [finding('f1', 'RIGHT', 9, 4)]);
-  assert.deepEqual(annotations.map((a) => [a.side, a.lineNumber]), [['additions', 9]]);
+  assert.deepEqual(
+    annotations.map((a) => [a.side, a.lineNumber]),
+    [['additions', 9]],
+  );
 });
