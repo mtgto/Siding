@@ -14,6 +14,7 @@ struct PRRefTests {
         "github.com/mtgto/macSKK/pull/524",
         "  https://github.com/mtgto/macSKK/pull/524\n",
         "mtgto/macSKK#524",
+        " mtgto/macSKK#524 ",
     ])
     func readsPullRequestReferences(_ text: String) {
         #expect(PRRef(text: text) == PRRef(owner: "mtgto", name: "macSKK", number: 524))
@@ -29,6 +30,11 @@ struct PRRefTests {
         "https://github.com//macSKK/pull/524",
         "mtgto/macSKK",
         "mtgto#524",
+        "https://github.com/mtgto/macSKK/pull/+524",
+        "https://github.com/mtgto/macSKK/pulls/524",
+        "https://github.com/mtgto/macSKK/pull/99999999999999999999",
+        "mtgto/macSKK#+524",
+        "github.com/mtgto/macSKK#524",
     ])
     func rejectsOtherText(_ text: String) {
         #expect(PRRef(text: text) == nil)

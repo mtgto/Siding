@@ -7,6 +7,7 @@ struct OpenPullRequestView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var text = ""
+    @FocusState private var isFieldFocused: Bool
 
     private var ref: PRRef? { PRRef(text: text) }
 
@@ -16,13 +17,14 @@ struct OpenPullRequestView: View {
                 .font(.headline)
             TextField("https://github.com/owner/name/pull/123", text: $text)
                 .textFieldStyle(.roundedBorder)
+                .focused($isFieldFocused)
                 .onSubmit(open)
             Text(verbatim: hint)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer()
-                Button("キャンセル", role: .cancel) { dismissWindow(id: Self.windowID) }
+                Button("キャンセル", role: .cancel) { close() }
                     .keyboardShortcut(.cancelAction)
                 Button("開く", action: open)
                     .keyboardShortcut(.defaultAction)
@@ -31,17 +33,24 @@ struct OpenPullRequestView: View {
         }
         .padding()
         .frame(width: 460)
+        // 開いてすぐ貼り付けられるように
+        .defaultFocus($isFieldFocused, true)
     }
 
     private var hint: String {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "owner/name#123 の形式でも開けます" }
-        guard let ref else { return "GitHub の PR の URL ではありません" }
+        guard let ref else { return "github.com の PR の URL ではありません" }
         return "\(ref.repository)#\(ref.number) を開きます"
     }
 
     private func open() {
         guard let ref else { return }
         openWindow(value: ref)
+        close()
+    }
+
+    /// 次に開いたときに前の入力が残らないように消してから閉じる
+    private func close() {
         text = ""
         dismissWindow(id: Self.windowID)
     }

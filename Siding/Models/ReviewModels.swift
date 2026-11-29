@@ -28,7 +28,7 @@ nonisolated struct PRRef: Hashable, Codable, Sendable {
         if let hash = text.firstIndex(of: "#"), !text.contains("://"), !text.hasPrefix("github.com") {
             let repository = text[..<hash].split(separator: "/", omittingEmptySubsequences: false)
             guard repository.count == 2, !repository[0].isEmpty, !repository[1].isEmpty,
-                  let number = Int(text[text.index(after: hash)...]), number > 0
+                  let number = Self.number(text[text.index(after: hash)...])
             else { return nil }
             self.init(owner: String(repository[0]), name: String(repository[1]), number: number)
             return
@@ -39,9 +39,15 @@ nonisolated struct PRRef: Hashable, Codable, Sendable {
         // "/owner/name/pull/番号/..." の先頭の空文字を除く
         let parts = Array(url.path().split(separator: "/", omittingEmptySubsequences: false).dropFirst())
         guard parts.count >= 4, !parts[0].isEmpty, !parts[1].isEmpty, parts[2] == "pull",
-              let number = Int(parts[3]), number > 0
+              let number = Self.number(parts[3])
         else { return nil }
         self.init(owner: String(parts[0]), name: String(parts[1]), number: number)
+    }
+
+    /// 数字だけの正の PR 番号 (`Int("+5")` が通らないように数字以外を弾く)
+    private static func number(_ text: Substring) -> Int? {
+        guard !text.isEmpty, text.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int(text), number > 0 else { return nil }
+        return number
     }
 }
 
