@@ -46,7 +46,13 @@ function clear() {
 
 function renderLineAnnotation(threads: Annotation['threads'], findings: FindingPayload[]): HTMLElement {
   const container = document.createElement('div');
-  if (findings.length > 0) container.appendChild(renderFindings(findings, (id) => post({ type: 'findingClicked', id })));
+  if (findings.length > 0) {
+    container.appendChild(renderFindings(
+      findings,
+      (id) => post({ type: 'findingClicked', id }),
+      (id, action) => post({ type: 'findingAction', id, action }),
+    ));
+  }
   if (threads.length > 0) container.appendChild(renderThreads(threads));
   return container;
 }

@@ -18,6 +18,7 @@ nonisolated enum ClaudeLauncher {
         - worktree のコードを変更してもよいが、コミットと push はしない
         - 指摘ファイルは同じディレクトリの一時ファイルに書いてから mv で置き換える (書いている途中の内容を Siding が読まないように)
         - worktree の `.siding/` は Siding が使うディレクトリ (git からは無視される)。消したりコミットしたりしない。変更を元に戻すときも `git clean -x` などで消さない
+        - 利用者と指摘について話し合って内容が変わったら、同じ id のまま指摘ファイルのその指摘 (title / body / suggestion など) を更新する。修正案が変わったら、前の verified と fix_status は消す
         - 指摘する / 見送りの決定は利用者が Siding で行う。指摘ファイルに決定を書いたり、見送られた指摘を消したりしない
 
         ## 指摘ファイル

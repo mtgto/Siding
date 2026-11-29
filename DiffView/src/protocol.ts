@@ -26,7 +26,10 @@ export interface FilePayload {
   outdatedThreads: ThreadPayload[];
 }
 
-/** 差分の行に付ける指摘 (行のある指摘だけ) */
+/** 修正案を試させた進み具合 (Swift の FindingList.FixProgress) */
+export type FixProgress = 'none' | 'requested' | 'trying' | 'verified' | 'failed';
+
+/** 差分の行に付ける未決の指摘 (行のある指摘だけ) */
 export interface FindingPayload {
   id: string;
   severity: 'must' | 'ask' | 'nits';
@@ -35,7 +38,19 @@ export interface FindingPayload {
   /** 範囲の指摘では最後の行 */
   line: number;
   startLine: number | null;
+  body: string;
+  suggestion: string | null;
+  /** 修正案を試した結果 (実行したコマンドと結果、試せなかった理由) */
+  verified: string | null;
+  fixProgress: FixProgress;
+  /** 古いコミットへの指摘 (積めない。再確認を頼める) */
+  isStale: boolean;
+  /** Claude が起動していて、相談や修正案を頼める */
+  canAskClaude: boolean;
 }
+
+/** 指摘のカードのボタン (Swift の FindingAction) */
+export type FindingAction = 'queue' | 'dismiss' | 'discuss' | 'try-fix' | 'recheck';
 
 export interface LineRef {
   side: 'LEFT' | 'RIGHT';
@@ -52,5 +67,6 @@ export type OutgoingMessage =
   | { type: 'ready' }
   | { type: 'lineClicked'; path: string; side: 'LEFT' | 'RIGHT'; line: number }
   | { type: 'findingClicked'; id: string }
+  | { type: 'findingAction'; id: string; action: FindingAction }
   | { type: 'openURL'; url: string }
   | { type: 'error'; message: string };

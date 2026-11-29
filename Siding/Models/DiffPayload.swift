@@ -89,16 +89,29 @@ nonisolated struct FilePayload: Encodable, Equatable, Sendable {
     }
 }
 
-/// 差分ビューに出す指摘のマーカー。行のある指摘だけ渡す
+/// 差分ビューに出す未決の指摘のカード。行のある指摘だけ渡す
 nonisolated struct FindingPayload: Encodable, Equatable, Sendable {
+    /// 修正案を試させた進み具合 (DiffView/src/protocol.ts の FixProgress)
+    enum FixProgress: String, Encodable, Sendable {
+        case none, requested, trying, verified, failed
+    }
+
     let id: String
     let severity: Finding.Severity
     let title: String
     let side: DiffSide
     let line: Int
     let startLine: Int?
+    let body: String
+    let suggestion: String?
+    let verified: String?
+    let fixProgress: FixProgress
+    let isStale: Bool
+    let canAskClaude: Bool
 
-    enum CodingKeys: String, CodingKey { case id, severity, title, side, line, startLine }
+    enum CodingKeys: String, CodingKey {
+        case id, severity, title, side, line, startLine, body, suggestion, verified, fixProgress, isStale, canAskClaude
+    }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -108,13 +121,29 @@ nonisolated struct FindingPayload: Encodable, Equatable, Sendable {
         try container.encode(side, forKey: .side)
         try container.encode(line, forKey: .line)
         try container.encode(startLine, forKey: .startLine)
+        try container.encode(body, forKey: .body)
+        try container.encode(suggestion, forKey: .suggestion)
+        try container.encode(verified, forKey: .verified)
+        try container.encode(fixProgress, forKey: .fixProgress)
+        try container.encode(isStale, forKey: .isStale)
+        try container.encode(canAskClaude, forKey: .canAskClaude)
     }
 
     /// ファイル全体への指摘 (`line` がない) は差分の行に付けられないので nil
-    static func from(_ finding: Finding) -> FindingPayload? {
+    static func from(
+        _ finding: Finding, fixProgress: FindingList.FixProgress = .none, isStale: Bool = false, canAskClaude: Bool = false
+    ) -> FindingPayload? {
         guard let line = finding.line else { return nil }
+        let progress: FixProgress = switch fixProgress {
+        case .none: .none
+        case .requested: .requested
+        case .trying: .trying
+        case .verified: .verified
+        case .failed: .failed
+        }
         return FindingPayload(id: finding.id, severity: finding.severity, title: finding.title, side: finding.side,
-                              line: line, startLine: finding.startLine)
+                              line: line, startLine: finding.startLine, body: finding.body, suggestion: finding.suggestion,
+                              verified: finding.verified, fixProgress: progress, isStale: isStale, canAskClaude: canAskClaude)
     }
 }
 

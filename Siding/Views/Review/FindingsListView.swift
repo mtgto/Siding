@@ -3,11 +3,10 @@ import SwiftUI
 /// レビューウィンドウ右側の inspector。Claude の指摘 (未決 / 指摘する / 見送り) を並べる
 struct FindingsListView: View {
     let list: FindingList
-    /// PR の head。nil なら古いコミットの判定をしない
-    let headSHA: String?
+    /// 指摘の操作 (シートはレビューウィンドウが開く。差分ビューのカードと共通)
+    let actions: FindingActionHandler
     /// 指摘ファイルのパス (書き直しの依頼に使う)
     let findingsPath: String
-    let claude: ClaudePane?
     /// 選んでいる指摘の ID。差分のマーカーをクリックしたときも変わる
     @Binding var selection: String?
     /// 行を選んだときに、その指摘のファイルと行を開く
@@ -15,8 +14,6 @@ struct FindingsListView: View {
     /// GitHub に書き込んだあと (積んだ・外した) に呼ぶ。スレッドを取り直して差分を描き直す
     let afterWrite: () async -> Void
 
-    @State private var queueTarget: Finding?
-    @State private var dismissTarget: Finding?
     @State private var errorMessage: String?
 
     /// 行をクリックして選ぶ。List の選択は使わない (選択の背景がアクセントカラーで塗られ、詳細が読みにくいため)
@@ -28,8 +25,8 @@ struct FindingsListView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let problem = list.problem {
-                ProblemBanner(problem: problem, canAskClaude: isClaudeRunning) { problems in
-                    requestClaude(ClaudeLauncher.rewriteFindingsPrompt(path: findingsPath, problems: problems), id: nil, kind: "rewrite-file")
+                ProblemBanner(problem: problem, canAskClaude: actions.canAskClaude) { problems in
+                    actions.requestRewrite(path: findingsPath, problems: problems)
                 }
                 Divider()
             }
@@ -59,12 +56,6 @@ struct FindingsListView: View {
                 }
             }
         }
-        .sheet(item: $queueTarget) { finding in
-            QueueFindingSheet(list: list, finding: finding, headSHA: headSHA ?? "", afterWrite: afterWrite)
-        }
-        .sheet(item: $dismissTarget) { finding in
-            DismissFindingSheet(finding: finding) { reason in list.dismiss(finding.id, reason: reason) }
-        }
         .alert("取り消せませんでした", isPresented: Binding { errorMessage != nil } set: { if !$0 { errorMessage = nil } }) {
             Button("OK") {}
         } message: {
@@ -90,9 +81,9 @@ struct FindingsListView: View {
                 FindingDetails(finding: finding, fixProgress: progress)
                 if !isBusy {
                     HStack {
-                        Button("指摘する…") { queueTarget = finding }
+                        Button("指摘する…") { actions.perform(.queue, on: finding) }
                             .disabled(isStale)
-                        Button("見送り…") { dismissTarget = finding }
+                        Button("見送り…") { actions.perform(.dismiss, on: finding) }
                         Menu {
                             claudeActions(for: finding, isStale: isStale)
                         } label: {
@@ -123,10 +114,10 @@ struct FindingsListView: View {
 
     @ViewBuilder
     private func actions(for finding: Finding, isStale: Bool) -> some View {
-        Button("指摘する…") { queueTarget = finding }
+        Button("指摘する…") { actions.perform(.queue, on: finding) }
             .disabled(isStale)
             .help(isStale ? FindingListError.staleCommit.localizedDescription : "")
-        Button("見送り…") { dismissTarget = finding }
+        Button("見送り…") { actions.perform(.dismiss, on: finding) }
         Divider()
         claudeActions(for: finding, isStale: isStale)
     }
@@ -134,40 +125,22 @@ struct FindingsListView: View {
     /// Claude に頼む操作 (「…」のメニューと右クリックのメニュー)
     @ViewBuilder
     private func claudeActions(for finding: Finding, isStale: Bool) -> some View {
-        Button("Claude と相談") {
-            claude?.draft(ClaudeLauncher.discussPrompt(finding: finding))
-            ReviewLog.shared.append(.claudeRequested(id: finding.id, kind: "discuss"), ref: list.ref, location: list.location)
-        }
-        .disabled(!isClaudeRunning)
-        Button("Claude に修正案を試させる") {
-            requestClaude(ClaudeLauncher.tryFixPrompt(finding: finding), id: finding.id, kind: "try-fix")
-        }
-        .disabled(!isClaudeRunning)
-        if isStale, let headSHA {
-            Button("Claude に再確認させる") {
-                requestClaude(ClaudeLauncher.recheckPrompt(finding: finding, headSHA: headSHA), id: finding.id, kind: "recheck")
-            }
-            .disabled(!isClaudeRunning)
+        Button("Claude と相談") { actions.perform(.discuss, on: finding) }
+            .disabled(!actions.canAskClaude)
+        Button("Claude に修正案を試させる") { actions.perform(.tryFix, on: finding) }
+            .disabled(!actions.canAskClaude)
+        if isStale {
+            Button("Claude に再確認させる") { actions.perform(.recheck, on: finding) }
+                .disabled(!actions.canAskClaude)
         }
     }
 
-    private var isClaudeRunning: Bool { claude?.state == .running }
-
     private func isStale(_ finding: Finding) -> Bool {
-        guard let headSHA else { return false }
-        return list.isStale(finding, headSHA: headSHA)
+        actions.isStale(finding)
     }
 
     private func finding(for id: String) -> Finding? {
         list.findings.first { $0.id == id } ?? list.record.decisions[id]?.finding
-    }
-
-    /// 依頼文を Claude のターミナルに送って、行動ログに残す
-    private func requestClaude(_ prompt: String, id: String?, kind: String) {
-        guard let claude, claude.state == .running else { return }
-        Task { await claude.submit(prompt) }
-        if kind == "try-fix", let id { list.requestFix(id) }
-        ReviewLog.shared.append(.claudeRequested(id: id, kind: kind), ref: list.ref, location: list.location)
     }
 
     private func undo(_ decision: FindingDecision) {

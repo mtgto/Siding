@@ -18,6 +18,8 @@ final class DiffWebController {
     let page: WebPage
     /// 差分のマーカーがクリックされたときに指摘の ID を受け取る
     @ObservationIgnored var onFindingClicked: (String) -> Void = { _ in }
+    /// 指摘のカードのボタンが押されたときに、指摘の ID と操作を受け取る
+    @ObservationIgnored var onFindingAction: (String, FindingAction) -> Void = { _, _ in }
     private let receiver = MessageReceiver()
     private var isReady = false
     private var pending = PendingCalls<@MainActor () async -> Void>()
@@ -96,6 +98,10 @@ final class DiffWebController {
             }
         case "findingClicked":
             if let id = message["id"] as? String { onFindingClicked(id) }
+        case "findingAction":
+            if let id = message["id"] as? String, let action = (message["action"] as? String).flatMap(FindingAction.init(rawValue:)) {
+                onFindingAction(id, action)
+            }
         case "lineClicked":
             // 行の選択はフェーズ 3 (指摘) で使う。いまはログだけ
             Log.review.debug("line clicked \(String(describing: message), privacy: .public)")

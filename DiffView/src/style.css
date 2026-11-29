@@ -9,6 +9,8 @@
   --must: #cf222e;
   --ask: #0969da;
   --nits: #59636e;
+  --ok: #1a7f37;
+  --bg: #ffffff;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -21,6 +23,8 @@
     --must: #ff7b72;
     --ask: #4493f8;
     --nits: #9198a1;
+    --ok: #3fb950;
+    --bg: #0d1117;
   }
 }
 body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; color: var(--fg); }
@@ -43,13 +47,34 @@ a { color: var(--accent); }
 .comment-header { color: var(--muted); font-size: 12px; }
 .badge { border-radius: 10px; padding: 0 6px; font-size: 11px; border: 1px solid currentColor; }
 .badge.pending { color: var(--pending); }
-/* 指摘のマーカー。severity ごとに左の線とバッジの色を分ける */
+/* 未決の指摘のカード。severity ごとに左の線とバッジの色を分ける */
 .findings { padding: 4px 8px 0; font-family: -apple-system, sans-serif; white-space: normal; }
 .finding {
-  display: block; width: 100%; margin: 4px 0; padding: 4px 8px; text-align: left; cursor: pointer;
+  display: block; box-sizing: border-box; width: 100%; margin: 4px 0; padding: 6px 10px; text-align: left; cursor: pointer;
   font: inherit; color: var(--fg); background: var(--bg-subtle);
   border: 1px solid var(--border); border-left: 4px solid var(--severity); border-radius: 6px;
 }
+.finding-header { line-height: 1.6; }
+.finding-title { font-weight: 600; }
+.finding-body { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.finding-body.expanded { display: block; }
+.finding-details { margin-top: 6px; }
+.finding-suggestion { margin: 0 0 6px; padding: 6px 8px; border-radius: 4px; background: var(--bg); border: 1px solid var(--border);
+  font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.finding-verified { display: block; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
+.finding-verified.ok::first-letter { color: var(--ok); }
+.finding-verified.failed::first-letter { color: var(--must); }
+.finding-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.finding-actions button { font: 12px -apple-system, sans-serif; padding: 2px 10px; border-radius: 5px; cursor: pointer;
+  color: var(--fg); background: var(--bg); border: 1px solid var(--border); }
+.finding-actions button:hover:not(:disabled) { border-color: var(--accent); }
+.finding-actions button:disabled { opacity: 0.5; cursor: default; }
+.finding-actions .finding-toggle { border: none; background: none; color: var(--accent); padding: 2px 4px; }
+.finding-progress { font-size: 12px; color: var(--muted); }
+.finding-progress.failed { color: var(--must); }
+.badge.suggestion { color: var(--accent); }
+.badge.verified { color: var(--ok); }
+.badge.stale { color: var(--pending); }
 .finding:hover { border-color: var(--severity); }
 .finding.must { --severity: var(--must); }
 .finding.ask { --severity: var(--ask); }

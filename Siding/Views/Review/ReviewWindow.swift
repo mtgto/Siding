@@ -36,6 +36,8 @@ struct ReviewWindow: View {
     @State private var deleteErrorMessage: String?
     @State private var isDeleting = false
     @State private var dismissedClosedBanner = false
+    /// 指摘を積む・見送るシート (指摘リストと差分ビューのカードの両方から開く)
+    @State private var findingSheet: FindingSheet?
 
     private var options: DiffViewOptions { DiffViewOptions(diffStyle: diffStyle, expandAll: expandAll) }
 
@@ -166,8 +168,8 @@ struct ReviewWindow: View {
             Group {
                 if let findingList, let config = workspaceConfig {
                     FindingsListView(
-                        list: findingList, headSHA: session.detail?.headSHA, findingsPath: config.findingsPath(ref),
-                        claude: claude, selection: $selectedFinding,
+                        list: findingList, actions: findingActions(findingList, session: session), findingsPath: config.findingsPath(ref),
+                        selection: $selectedFinding,
                         open: { open($0, in: session) },
                         afterWrite: { await refreshAfterWrite(session) })
                 } else {
@@ -189,6 +191,25 @@ struct ReviewWindow: View {
             Text(deleteErrorMessage ?? "")
         }
         .toolbar { toolbar(session) }
+        .sheet(item: $findingSheet) { sheet in
+            if let findingList {
+                switch sheet {
+                case .queue(let finding):
+                    QueueFindingSheet(list: findingList, finding: finding, headSHA: session.detail?.headSHA ?? "") {
+                        await refreshAfterWrite(session)
+                    }
+                case .dismiss(let finding):
+                    DismissFindingSheet(finding: finding) { reason in findingList.dismiss(finding.id, reason: reason) }
+                }
+            }
+        }
+        .onAppear {
+            web.onFindingAction = { id, action in
+                guard let findingList, let finding = findingList.undecided.first(where: { $0.id == id }) else { return }
+                selectedFinding = id
+                findingActions(findingList, session: session).perform(action, on: finding)
+            }
+        }
         .sheet(isPresented: $isSubmitPresented) {
             if let findingList {
                 SubmitReviewSheet(list: findingList, makeAPI: Self.makeAPI) { await load(session) }
@@ -384,7 +405,19 @@ struct ReviewWindow: View {
     }
 
     private func markers(for path: String) -> [FindingPayload] {
-        (findingList?.undecided ?? []).filter { $0.path == path }.compactMap(FindingPayload.from)
+        guard let findingList else { return [] }
+        let headSHA = session?.detail?.headSHA
+        let canAskClaude = claude?.state == .running
+        return findingList.undecided.filter { $0.path == path }.compactMap { finding in
+            FindingPayload.from(
+                finding, fixProgress: findingList.fixProgress(of: finding.id),
+                isStale: headSHA.map { findingList.isStale(finding, headSHA: $0) } ?? false,
+                canAskClaude: canAskClaude)
+        }
+    }
+
+    private func findingActions(_ list: FindingList, session: ReviewSession) -> FindingActionHandler {
+        FindingActionHandler(list: list, claude: claude, headSHA: session.detail?.headSHA) { findingSheet = $0 }
     }
 
     /// 指摘のファイルを開いてその行へジャンプする

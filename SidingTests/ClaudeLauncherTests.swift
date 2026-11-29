@@ -46,6 +46,7 @@ struct ClaudeLauncherTests {
         #expect(prompt.contains("fix/n-plus-1"))
         #expect(prompt.contains("GitHub へのコメント投稿"))
         #expect(prompt.contains("gh pr comment"))
+        #expect(prompt.contains("同じ id のまま指摘ファイルのその指摘"))
         for key in ["\"fix_status\"", "\"id\"", "\"severity\"", "\"path\"", "\"line\"", "\"side\"", "\"title\"", "\"body\"", "\"suggestion\"", "\"verified\"", "\"source\""] {
             #expect(prompt.contains(key), "schema key \(key)")
         }

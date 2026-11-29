@@ -51,6 +51,20 @@ struct DiffPayloadTests {
         #expect(json.contains(#""severity":"ask""#))
         #expect(json.contains(#""side":"LEFT""#))
         #expect(json.contains(#""id":"f1""#))
+        // Swift の JSONEncoder は nil のキーを省くが、JS は null を期待するので明示的に書く
+        #expect(json.contains(#""suggestion":null"#))
+        #expect(json.contains(#""verified":null"#))
+        #expect(json.contains(#""fixProgress":"none""#))
+        #expect(json.contains(#""isStale":false"#))
+        #expect(json.contains(#""canAskClaude":false"#))
+    }
+
+    @Test func payloadCarriesProgressAndFlags() throws {
+        let payload = try #require(FindingPayload.from(
+            finding(line: 7), fixProgress: .trying(since: .now), isStale: true, canAskClaude: true))
+        #expect(payload.fixProgress == .trying)
+        #expect(payload.isStale)
+        #expect(payload.canAskClaude)
     }
 
     @Test func fileLevelFindingHasNoPayload() {

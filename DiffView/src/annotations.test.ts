@@ -8,7 +8,7 @@ function thread(id: string, side: 'LEFT' | 'RIGHT', line: number | null): Thread
 }
 
 function finding(id: string, side: 'LEFT' | 'RIGHT', line: number, startLine: number | null = null): FindingPayload {
-  return { id, severity: 'must', title: id, side, line, startLine };
+  return { id, severity: 'must', title: id, side, line, startLine, body: '', suggestion: null, verified: null, fixProgress: 'none', isStale: false, canAskClaude: true };
 }
 
 function file(overrides: Partial<FilePayload>): FilePayload {
