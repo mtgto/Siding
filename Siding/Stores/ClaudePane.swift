@@ -119,8 +119,7 @@ final class ClaudePane {
         let script = ClaudeLauncher.command(
             record: record,
             systemPrompt: ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config),
-            initialPrompt: ClaudeLauncher.initialPrompt(detail: detail),
-            findingsDirectory: config.prDirectory(ref)
+            initialPrompt: ClaudeLauncher.initialPrompt(detail: detail)
         )
         let argv = ClaudeLauncher.terminalArgv(config: config, ref: ref, script: script)
         guard let name = argv.first, let executable = ProcessRunner.resolveExecutable(name, path: env["PATH"]) else {

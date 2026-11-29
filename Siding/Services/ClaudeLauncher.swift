@@ -83,15 +83,11 @@ nonisolated enum ClaudeLauncher {
     static let model = "haiku"
 
     /// 起動するスクリプト。初回は `--session-id` と依頼文、2 回目以降は `--resume` で同じ会話に戻る
-    /// - Parameters:
-    ///   - findingsDirectory: 指摘ファイルを置くディレクトリ (worktree の外)。Claude Code のサンドボックスは
-    ///     カレントディレクトリの外に書き込めないので、`--add-dir` で書き込める場所に加える
-    ///   - executable: テストで `claude` の代わりに使うコマンド
-    static func command(record: ClaudeSessionRecord, systemPrompt: String, initialPrompt: String?, findingsDirectory: String, executable: String = "claude") -> String {
+    /// - Parameter executable: テストで `claude` の代わりに使うコマンド
+    static func command(record: ClaudeSessionRecord, systemPrompt: String, initialPrompt: String?, executable: String = "claude") -> String {
         let id = record.sessionID.uuidString.lowercased()
         var words = ["exec", executable, "--model", model]
         words += record.hasStarted ? ["--resume", id] : ["--session-id", id]
-        words += ["--add-dir", ShellQuote.quote(findingsDirectory)]
         words += ["--append-system-prompt", ShellQuote.quote(systemPrompt)]
         if !record.hasStarted, let initialPrompt {
             words.append(ShellQuote.quote(initialPrompt))
