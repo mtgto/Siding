@@ -15,7 +15,8 @@ struct OpenPullRequestView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("PR の URL")
                 .font(.headline)
-            TextField("https://github.com/owner/name/pull/123", text: $text)
+            // 文字列リテラルの見出しは Markdown として読まれ、URL がリンクの色になるので verbatim のプロンプトにする
+            TextField("PR の URL", text: $text, prompt: Text(verbatim: "https://github.com/owner/name/pull/123"))
                 .textFieldStyle(.roundedBorder)
                 .focused($isFieldFocused)
                 .onSubmit(open)
