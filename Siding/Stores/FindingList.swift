@@ -49,6 +49,8 @@ final class FindingList {
     /// 最後に読めた指摘
     private(set) var findings: [Finding] = []
     private(set) var record: FindingRecord
+    /// 表示する総評 (最後に読めたもの。指摘ファイルが消しても、崩れていても残す)
+    private(set) var summary: ReviewSummary?
     private(set) var problem: Problem?
     /// GitHub に書き込み中の指摘 ID
     private(set) var busyIDs: Set<String> = []
@@ -90,7 +92,9 @@ final class FindingList {
         self.recordURL = recordURL
         self.log = log
         self.now = now
-        record = FindingRecordStore.load(from: recordURL)
+        let record = FindingRecordStore.load(from: recordURL)
+        self.record = record
+        summary = record.summary
     }
 
     // MARK: - Display
@@ -146,9 +150,19 @@ final class FindingList {
 
     func isStale(_ finding: Finding, headSHA: String) -> Bool {
         guard let commit = finding.commit else { return false }
+        return !Self.isSameCommit(commit, headSHA)
+    }
+
+    /// 総評が見たコミットが head ではない (総評がなければ false)
+    func isSummaryStale(headSHA: String) -> Bool {
+        guard let summary else { return false }
+        return !Self.isSameCommit(summary.commit, headSHA)
+    }
+
+    private static func isSameCommit(_ commit: String, _ headSHA: String) -> Bool {
         // Claude が同じコミットの短い SHA を書くことがある
-        if commit.count >= 7 && headSHA.hasPrefix(commit) { return false }
-        return commit != headSHA
+        if commit.count >= 7 && headSHA.hasPrefix(commit) { return true }
+        return commit == headSHA
     }
 
     // MARK: - Reading
@@ -183,6 +197,11 @@ final class FindingList {
 
         logChanges(from: findings, to: result.findings)
         findings = result.findings
+        if let newSummary = result.summary, newSummary != summary {
+            summary = newSummary
+            record.summary = newSummary
+            saveRecord()
+        }
         updateFixProgress()
         hasReadFindings = true
         contentProblem = result.problems.isEmpty ? nil : .invalidEntries(result.problems)

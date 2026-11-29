@@ -16,6 +16,12 @@ struct FindingRecordStoreTests {
             commit: "abc", title: "タイトル", body: "本文", suggestion: "fix", verified: "ok", source: .user)
     }
 
+    @Test func decodesRecordWithoutSummary() throws {
+        // フェーズ 4 までの記録
+        let record = try JSONDecoder().decode(FindingRecord.self, from: Data(#"{"decisions": {}, "seenIDs": []}"#.utf8))
+        #expect(record.summary == nil)
+    }
+
     @Test func recordURLIsPerPRAndLocation() {
         let root = URL(filePath: "/tmp/findings-root")
         let url = FindingRecordStore.url(for: ref, location: location, root: root)

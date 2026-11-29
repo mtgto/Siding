@@ -127,8 +127,44 @@ struct FindingListTests {
         return dict
     }
 
-    private func file(_ entries: [[String: Any]]) -> Data {
-        try! JSONSerialization.data(withJSONObject: ["findings": entries], options: [.sortedKeys])
+    private func file(_ entries: [[String: Any]], summary: [String: Any]? = nil) -> Data {
+        var root: [String: Any] = ["findings": entries]
+        if let summary { root["summary"] = summary }
+        return try! JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
+    }
+
+    @Test func keepsLastSummaryWhenFileDropsIt() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        let summary: [String: Any] = ["verdict": "merge", "reason": "R", "commit": head]
+        list.ingest(file([entry("f1")], summary: summary))
+        #expect(list.summary?.verdict == .merge)
+        // Claude が summary を書き忘れて指摘だけ書き直しても、前の総評を出し続ける
+        list.ingest(file([entry("f1", body: "更新")]))
+        #expect(list.summary?.reason == "R")
+        // 記録に残るので、開き直しても出る
+        #expect(self.list().summary?.reason == "R")
+    }
+
+    @Test func brokenSummaryKeepsPreviousAndReportsProblem() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        list.ingest(file([entry("f1")], summary: ["verdict": "merge", "reason": "R", "commit": head]))
+        list.ingest(file([entry("f1"), entry("f2")], summary: ["verdict": "approve", "reason": "R2", "commit": head]))
+        #expect(list.summary?.reason == "R")
+        #expect(list.undecided.count == 2)
+        guard case .invalidEntries(let problems) = list.problem else { Issue.record("問題が出ていない"); return }
+        #expect(problems.contains { $0.hasPrefix("総評: ") })
+    }
+
+    @Test func summaryIsStaleOnlyForAnotherCommit() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        #expect(!list.isSummaryStale(headSHA: head))
+        list.ingest(file([], summary: ["verdict": "merge", "reason": "R", "commit": String(head.prefix(7))]))
+        #expect(!list.isSummaryStale(headSHA: head))
+        list.ingest(file([], summary: ["verdict": "merge", "reason": "R", "commit": "0000000"]))
+        #expect(list.isSummaryStale(headSHA: head))
     }
 
     private func logTypes() -> [String] {

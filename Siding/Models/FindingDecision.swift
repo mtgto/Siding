@@ -39,4 +39,6 @@ nonisolated struct FindingRecord: Codable, Equatable, Sendable {
     var decisions: [String: FindingDecision] = [:]
     /// 行動ログに「指摘が出た」を記録済みの指摘 ID (開き直すたびに重ねて記録しないため)
     var seenIDs: Set<String> = []
+    /// 最後に読めた総評 (指摘ファイルから消えても、開き直しても出せるように。フェーズ 4 までの記録にはない)
+    var summary: ReviewSummary? = nil
 }
