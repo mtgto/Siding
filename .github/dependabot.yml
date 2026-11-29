@@ -18,3 +18,7 @@ updates:
       diffview:
         patterns:
           - "*"
+    ignore:
+      # Keep @types/node on the Node major used in CI (node-version: '24')
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]

@@ -307,11 +307,13 @@ struct ReviewWindow: View {
         ToolbarItemGroup {
             Picker("差分の範囲", selection: Binding(get: { session.range }, set: { range in Task { await changeRange(range, in: session) } })) {
                 Text("PR 全体").tag(DiffRange.all)
-                Text("前回のレビューから").tag(DiffRange.sinceLastReview)
-                    .selectionDisabled(session.lastReviewedCommit == nil)
+                // まだレビューしていないか、前回のレビューが最新の head なら出さない
+                if session.lastReviewedCommit != nil {
+                    Text("前回のレビューから").tag(DiffRange.sinceLastReview)
+                }
             }
             .help(session.lastReviewedCommit == nil
-                  ? "前回のレビューから: まだこの PR をレビューしていないか、前回のレビューが最新の head なので選べません"
+                  ? "差分の範囲"
                   : "差分の範囲 (前回のレビューから: 前回レビューしたコミット以降の変更だけを出す)")
 
             Picker("表示", selection: $diffStyle) {
