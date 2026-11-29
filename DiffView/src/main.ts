@@ -35,11 +35,37 @@ const root = document.getElementById('root')!;
 let current: { instance: FileDiff<Annotation, unknown>; file: FilePayload; container: HTMLElement } | null = null;
 /** 描画を待っている、スクロールして強調する行 */
 let pendingReveal: { ref: LineRef; expanded: boolean } | null = null;
+/** 描き直しのあとに戻すスクロール位置 */
+let pendingScroll: { y: number; timer: number } | null = null;
+
+/**
+ * 同じファイルを描き直す。rerender() は差分を作り直すので、その間にページの高さが縮んでスクロールが先頭に戻ってしまう。
+ * 描き直しの間は高さを保ち、描き終わったら (onPostRender で) スクロール位置を戻す
+ */
+function rerenderKeepingScroll() {
+  if (!current) return;
+  const { instance, container } = current;
+  if (pendingScroll) clearTimeout(pendingScroll.timer);
+  container.style.minHeight = `${container.offsetHeight}px`;
+  // onPostRender が呼ばれなかったときのために、しばらくしたら高さの固定を外す
+  pendingScroll = { y: window.scrollY, timer: window.setTimeout(restoreScroll, 1000) };
+  instance.rerender();
+}
+
+function restoreScroll() {
+  if (!pendingScroll || !current) return;
+  clearTimeout(pendingScroll.timer);
+  window.scrollTo(0, pendingScroll.y);
+  current.container.style.minHeight = '';
+  pendingScroll = null;
+}
 
 function clear() {
   current?.instance.cleanUp();
   current = null;
   pendingReveal = null;
+  if (pendingScroll) clearTimeout(pendingScroll.timer);
+  pendingScroll = null;
   root.replaceChildren();
   window.scrollTo(0, 0);
 }
@@ -117,7 +143,7 @@ function updateFileInPlace(file: FilePayload, options: ViewOptions, findings: Fi
   current.file = file;
   instance.setOptions({ ...instance.options, diffStyle: options.diffStyle, expandUnchanged: options.expandAll });
   instance.setLineAnnotations(buildAnnotations(file, findings));
-  instance.rerender();
+  rerenderKeepingScroll();
   return true;
 }
 
@@ -150,7 +176,9 @@ function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPa
           : renderLineAnnotation(metadata.threads, metadata.findings);
       },
       onPostRender(_node, _instance, phase) {
-        if (phase !== 'unmount') tryReveal();
+        if (phase === 'unmount') return;
+        restoreScroll();
+        tryReveal();
       },
       onLineClick(props) {
         post({ type: 'lineClicked', path: file.path, side: props.annotationSide === 'deletions' ? 'LEFT' : 'RIGHT', line: props.lineNumber });
@@ -189,7 +217,7 @@ window.siding = {
   setFindings(findings) {
     if (!current) return;
     current.instance.setLineAnnotations(buildAnnotations(current.file, findings));
-    current.instance.rerender();
+    rerenderKeepingScroll();
   },
   revealLine(ref) {
     revealLine(ref);
