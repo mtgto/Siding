@@ -98,6 +98,11 @@ struct ClaudeLauncherTests {
         #expect(ClaudeLauncher.tryFixPrompt(finding: finding(line: nil)).contains("(app/models/user.rb N+1 クエリ)"))
     }
 
+    @Test func discussPromptNamesFindingAndEndsWithSpace() {
+        let prompt = ClaudeLauncher.discussPrompt(finding: finding(title: "N+1\nクエリ"))
+        #expect(prompt == "指摘ファイルの指摘 f3 (app/models/user.rb:42 N+1 クエリ) について: ")
+    }
+
     @Test func recheckPromptContainsHeadSHA() {
         let prompt = ClaudeLauncher.recheckPrompt(finding: finding(), headSHA: "0123456789abcdef")
         #expect(prompt.contains("指摘 f3 (N+1 クエリ)"))

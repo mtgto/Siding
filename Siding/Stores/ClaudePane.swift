@@ -12,6 +12,8 @@ struct TerminalLaunch: Equatable {
 /// 起動したターミナル。テストでは fake に差し替える
 protocol ClaudeTerminal: AnyObject {
     func send(_ text: String)
+    /// キーボードの入力先にする
+    func focus()
     func terminate()
 }
 
@@ -195,6 +197,13 @@ final class ClaudePane {
     /// Claude への依頼などをターミナルに送る
     func send(_ text: String) {
         terminal?.send(text)
+    }
+
+    /// 書き出しだけを入力して (送信はしない)、続きを利用者が打てるようにターミナルにフォーカスを移す
+    func draft(_ text: String) {
+        guard let terminal else { return }
+        terminal.send(text)
+        terminal.focus()
     }
 
     /// 1 行の依頼文を入力して、少し待ってから Enter で送信する。

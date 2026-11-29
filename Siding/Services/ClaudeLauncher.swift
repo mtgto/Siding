@@ -63,6 +63,12 @@ nonisolated enum ClaudeLauncher {
             .replacingOccurrences(of: "\r", with: " ")
     }
 
+    /// 指摘について相談するときの書き出し (1 行、末尾は空白)。続きは利用者が打つ
+    static func discussPrompt(finding: Finding) -> String {
+        let location = finding.line.map { "\(finding.path):\($0)" } ?? finding.path
+        return oneLine("指摘ファイルの指摘 \(finding.id) (\(location) \(finding.title)) について: ")
+    }
+
     /// 指摘の修正案を worktree で試してもらう依頼 (1 行)
     static func tryFixPrompt(finding: Finding) -> String {
         let location = finding.line.map { "\(finding.path):\($0)" } ?? finding.path

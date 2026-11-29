@@ -89,10 +89,18 @@ struct FindingsListView: View {
             if isSelected {
                 FindingDetails(finding: finding, fixProgress: progress)
                 if !isBusy {
-                    // 幅が足りなければ縦に並べる
-                    ViewThatFits(in: .horizontal) {
-                        HStack { actions(for: finding, isStale: isStale) }
-                        VStack(alignment: .leading) { actions(for: finding, isStale: isStale) }
+                    HStack {
+                        Button("指摘する…") { queueTarget = finding }
+                            .disabled(isStale)
+                        Button("見送り…") { dismissTarget = finding }
+                        Menu {
+                            claudeActions(for: finding, isStale: isStale)
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
                     }
                     .controlSize(.small)
                 }
@@ -119,6 +127,18 @@ struct FindingsListView: View {
             .disabled(isStale)
             .help(isStale ? FindingListError.staleCommit.localizedDescription : "")
         Button("見送り…") { dismissTarget = finding }
+        Divider()
+        claudeActions(for: finding, isStale: isStale)
+    }
+
+    /// Claude に頼む操作 (「…」のメニューと右クリックのメニュー)
+    @ViewBuilder
+    private func claudeActions(for finding: Finding, isStale: Bool) -> some View {
+        Button("Claude と相談") {
+            claude?.draft(ClaudeLauncher.discussPrompt(finding: finding))
+            ReviewLog.shared.append(.claudeRequested(id: finding.id, kind: "discuss"), ref: list.ref, location: list.location)
+        }
+        .disabled(!isClaudeRunning)
         Button("Claude に修正案を試させる") {
             requestClaude(ClaudeLauncher.tryFixPrompt(finding: finding), id: finding.id, kind: "try-fix")
         }

@@ -8,12 +8,14 @@ final class FakeTerminal: ClaudeTerminal {
     let launch: TerminalLaunch
     var sent: [String] = []
     var terminated = false
+    var focusCount = 0
 
     init(launch: TerminalLaunch) {
         self.launch = launch
     }
 
     func send(_ text: String) { sent.append(text) }
+    func focus() { focusCount += 1 }
     func terminate() { terminated = true }
 }
 
@@ -202,6 +204,15 @@ struct ClaudePaneTests {
         let terminal = try #require(h.terminals.first)
         #expect(terminal.sent == ["hello\r"])
         #expect(terminal.terminated)
+    }
+
+    @Test func draftTypesWithoutEnterAndFocuses() async throws {
+        let h = harness(config: config)
+        await h.pane.start()
+        h.pane.draft("指摘 f1 について: ")
+        let terminal = try #require(h.terminals.first)
+        #expect(terminal.sent == ["指摘 f1 について: "])
+        #expect(terminal.focusCount == 1)
     }
 
     @Test func submitSendsEnterSeparatelyAfterPrompt() async throws {

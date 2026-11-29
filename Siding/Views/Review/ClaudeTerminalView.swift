@@ -24,6 +24,10 @@ final class ClaudeTerminalHost: ClaudeTerminal, LocalProcessTerminalViewDelegate
         view.send(txt: text)
     }
 
+    func focus() {
+        view.window?.makeFirstResponder(view)
+    }
+
     func terminate() {
         view.terminate()
     }
