@@ -174,6 +174,63 @@ struct ClaudePaneTests {
         #expect(h.pane.notice == "boom")
     }
 
+    private func newerDetail() -> PRDetail {
+        PRDetail(
+            title: "T", bodyHTML: "", authorLogin: nil, htmlURL: detail.htmlURL,
+            baseRef: "main", headRef: "topic", baseSHA: "aaa", headSHA: "ccc", isDraft: false)
+    }
+
+    @Test func updateResultIsDiscardedAfterStopDuringUpdate() async throws {
+        let runner = LateGatedRunner()
+        let h = harness(config: config, runner: runner)
+        await h.pane.start()
+        h.pane.update(detail: newerDetail())
+        let updating = Task { await h.pane.updateWorktree() }
+        await runner.waitUntilGated()
+        h.pane.stop()
+        runner.release()
+        await updating.value
+        #expect(h.pane.worktreeHeadSHA == "bbb")
+        #expect(h.pane.notice == nil)
+        #expect(!h.pane.isUpdatingWorktree)
+    }
+
+    @Test func updateWorktreeDoesNothingWhileLocked() async {
+        let runner = SequenceRunner(stdouts: ["created\n"])
+        let h = harness(config: config, runner: runner)
+        await h.pane.start()
+        h.pane.update(detail: newerDetail())
+        h.pane.isLocked = true
+        await h.pane.updateWorktree()
+        #expect(h.pane.worktreeHeadSHA == "bbb")
+        #expect(!h.pane.isUpdatingWorktree)
+    }
+
+    @Test func updateWorktreeDoesNothingUnlessRunning() async {
+        let h = harness(config: config, stdout: "created\n")
+        await h.pane.updateWorktree()
+        #expect(h.pane.worktreeHeadSHA == nil)
+    }
+
+    @Test func startWaitsForInFlightUpdateInsteadOfOverlapping() async throws {
+        let runner = LateGatedRunner()
+        let h = harness(config: config, runner: runner)
+        await h.pane.start()
+        h.pane.update(detail: newerDetail())
+        let updating = Task { await h.pane.updateWorktree() }
+        await runner.waitUntilGated()
+        let restarting = Task { await h.pane.start() }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(runner.callCount == 2)
+        runner.release()
+        await updating.value
+        await restarting.value
+        #expect(runner.callCount == 3)
+        #expect(runner.maxInFlight == 1)
+        #expect(h.pane.worktreeHeadSHA == "ccc")
+        #expect(h.pane.state == .running)
+    }
+
     @Test func prepareFailureIsShownWithoutLaunching() async {
         let h = harness(config: config, stdout: "", status: 1, stderr: "error: Unable to connect to the server")
         await h.pane.start()
@@ -420,5 +477,54 @@ final class SequenceRunner: CommandRunner {
     func run(_ argv: [String]) async throws -> CommandResult {
         let i = index.withLock { value -> Int in defer { value += 1 }; return value }
         return results[min(i, results.count - 1)]
+    }
+}
+
+/// 1 回目はすぐ返し、2 回目以降は release() されるまで返らない。同時に動いた数も数える
+final class LateGatedRunner: CommandRunner {
+    private struct State {
+        var calls = 0
+        var inFlight = 0
+        var maxInFlight = 0
+        var released = false
+        var continuations: [CheckedContinuation<Void, Never>] = []
+    }
+    private let state = Mutex(State())
+
+    var callCount: Int { state.withLock { $0.calls } }
+    var maxInFlight: Int { state.withLock { $0.maxInFlight } }
+
+    func run(_ argv: [String]) async throws -> CommandResult {
+        let gated = state.withLock { state -> Bool in
+            state.calls += 1
+            state.inFlight += 1
+            state.maxInFlight = max(state.maxInFlight, state.inFlight)
+            return state.calls > 1
+        }
+        if gated {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let resumeNow = state.withLock { state -> Bool in
+                    if state.released { return true }
+                    state.continuations.append(continuation)
+                    return false
+                }
+                if resumeNow { continuation.resume() }
+            }
+        }
+        state.withLock { $0.inFlight -= 1 }
+        return CommandResult(status: 0, stdout: "updated\n", stderr: "")
+    }
+
+    func waitUntilGated() async {
+        while callCount < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    func release() {
+        let pending = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.released = true
+            defer { state.continuations = [] }
+            return state.continuations
+        }
+        pending.forEach { $0.resume() }
     }
 }

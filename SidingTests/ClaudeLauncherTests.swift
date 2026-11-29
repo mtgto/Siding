@@ -86,19 +86,22 @@ struct ClaudeLauncherTests {
     }
 
     @Test func followUpPromptsAreSingleLine() {
-        let broken = finding(title: "一行目\n二行目\u{1B}[31m")
+        var broken = finding(title: "一行目\n二行目\u{1B}[31m")
+        broken = Finding(
+            id: "f\n3\u{1B}", severity: .must, path: "a.rb", line: 1, startLine: nil, side: .right,
+            commit: nil, title: broken.title, body: "b", suggestion: nil, verified: nil, source: .myReview)
         let url = URL(string: "https://github.com/octo/app/pull/12#discussion_r99")!
         let prompts = [
-            ClaudeLauncher.followUpPrompt(items: [(broken, url)], headSHA: "fff"),
+            ClaudeLauncher.followUpPrompt(items: [(broken, url)], headSHA: "fff\n000\u{1B}"),
             ClaudeLauncher.replyDraftPrompt(finding: broken, commentURL: url),
         ]
         for prompt in prompts {
             #expect(!prompt.contains("\n") && !prompt.contains("\r") && !prompt.contains("\u{1B}"))
-            #expect(prompt.contains("f3"))
+            #expect(prompt.contains("f 3"))
             #expect(prompt.contains(url.absoluteString))
             #expect(prompt.contains("GitHub には投稿しない"))
         }
-        #expect(prompts[0].contains("fff"))
+        #expect(prompts[0].contains("fff 000"))
         #expect(prompts[0].contains("follow_up_commit"))
         #expect(prompts[1].contains("reply_draft"))
     }

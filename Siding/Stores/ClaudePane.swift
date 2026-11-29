@@ -61,6 +61,8 @@ final class ClaudePane {
     @ObservationIgnored private var generation = 0
     /// begin() で始めた起動。ビューのライフサイクル (再読み込みでの作り直しなど) でキャンセルされないように pane が持つ
     @ObservationIgnored private var startTask: Task<Void, Never>?
+    /// updateWorktree() の実行中の処理。start() が prepare を重ねないように待つ
+    @ObservationIgnored private var updateTask: Task<Void, Never>?
 
     /// - Parameters:
     ///   - environment: 子プロセスの環境変数。nil ならログインシェルのもの
@@ -103,6 +105,10 @@ final class ClaudePane {
         state = .preparing
         notice = nil
         sessionMayBeMissing = false
+
+        // 同じ worktree で prepare が重ならないように、更新中ならその終了を待つ (結果は世代が変わったので捨てられる)
+        await updateTask?.value
+        guard isCurrent() else { return }
 
         do {
             let headSHA = detail.headSHA
@@ -154,21 +160,33 @@ final class ClaudePane {
     }
 
     /// 動いている Claude はそのままで worktree だけ最新の head に進める。
-    /// 会話を切らずに済ませるため terminate しない (ファイルは Claude が次に読むときに新しくなる)
+    /// 会話を切らずに済ませるため terminate しない (ファイルは Claude が次に読むときに新しくなる)。
+    /// 再接続・停止・worktree の削除と重ならないよう、実行中でなければ何もせず、結果は世代が変わっていたら捨てる
     func updateWorktree() async {
-        guard let config, !isUpdatingWorktree else { return }
+        guard let config, !isLocked, state == .running, !isUpdatingWorktree else { return }
         isUpdatingWorktree = true
-        defer { isUpdatingWorktree = false }
         notice = nil
+        let mine = generation
         let headSHA = detail.headSHA
-        do {
-            _ = try await WorktreeManager(config: config, runner: runner).prepare(ref, headSHA: headSHA)
-            worktreeHeadSHA = headSHA
-        } catch WorktreeError.dirty {
-            notice = WorktreeError.dirty.localizedDescription
-        } catch {
-            notice = error.localizedDescription
+        let task = Task {
+            defer { isUpdatingWorktree = false }
+            let outcome: Result<Void, any Error>
+            do {
+                _ = try await WorktreeManager(config: config, runner: runner).prepare(ref, headSHA: headSHA)
+                outcome = .success(())
+            } catch {
+                outcome = .failure(error)
+            }
+            // stop() / start() に追い越されたら、古い結果で状態を上書きしない
+            guard generation == mine, !isLocked else { return }
+            switch outcome {
+            case .success: worktreeHeadSHA = headSHA
+            case .failure(WorktreeError.dirty): notice = WorktreeError.dirty.localizedDescription
+            case .failure(let error): notice = error.localizedDescription
+            }
         }
+        updateTask = task
+        await task.value
     }
 
     /// 呼び出し側のタスクとは別に起動する (ビューの .task がキャンセルされても準備を中断しない)
@@ -260,8 +278,10 @@ final class ClaudePane {
     /// worktree を消す前に呼び、準備と削除が重ならないようにする
     func stopAndWait() async {
         let task = startTask
+        let update = updateTask
         stop()
         await task?.value
+        await update?.value
     }
 
     private func stopTerminal() {
