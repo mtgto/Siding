@@ -41,9 +41,7 @@ struct ClaudeLauncherTests {
         let prompt = ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config)
         #expect(prompt.contains("/siding work/octo/app/pr-12/worktree/.siding/findings.json"))
         #expect(prompt.contains("https://github.com/octo/app/pull/12"))
-        #expect(prompt.contains("Fix the user's N+1"))
-        #expect(prompt.contains("main"))
-        #expect(prompt.contains("fix/n-plus-1"))
+        #expect(prompt.contains("bbb"))
         #expect(prompt.contains("GitHub へのコメント投稿"))
         #expect(prompt.contains("gh pr comment"))
         #expect(prompt.contains("同じ id のまま指摘ファイルのその指摘"))
@@ -85,6 +83,19 @@ struct ClaudeLauncherTests {
             #expect(!prompt.contains("\n") && !prompt.contains("\r"))
         }
         #expect(prompts[0].contains("一行目 二行目 三行目 四行目"))
+    }
+
+    @Test func systemPromptOmitsAuthorControlledTitleAndBranches() {
+        let prompt = ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config)
+        #expect(!prompt.contains("Fix the user's N+1"))
+        #expect(!prompt.contains("fix/n-plus-1"))
+    }
+
+    @Test func oneLineRemovesControlCharacters() {
+        #expect(ClaudeLauncher.oneLine("a\u{1B}[2Jb\u{03}c\u{7F}d\u{9B}e") == "a[2Jbcde")
+        #expect(ClaudeLauncher.oneLine("a\tb\u{2028}c\u{2029}d\r\ne") == "a b c d e")
+        #expect(ClaudeLauncher.oneLine("日本語 👨‍👩‍👧") == "日本語 👨‍👩‍👧")
+        #expect(ClaudeLauncher.discussPrompt(finding: finding(title: "N+1\u{1B}[A クエリ")).contains("(app/models/user.rb:42 N+1[A クエリ)"))
     }
 
     @Test func tryFixPromptMentionsIDAndRestore() {

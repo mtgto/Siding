@@ -2,15 +2,16 @@ import Foundation
 
 /// PR 専用の Claude Code セッションの起動コマンドを組み立てる
 nonisolated enum ClaudeLauncher {
-    /// `--append-system-prompt` で渡す Siding 用の指示
+    /// `--append-system-prompt` で渡す Siding 用の指示。
+    /// PR のタイトルやブランチ名は PR の作成者が自由に書ける値で、システムプロンプトに入れると指示として扱われてしまうので入れない
+    /// (Claude は必要なら `gh` で読む)
     static func systemPrompt(ref: PRRef, detail: PRDetail, config: WorkspaceConfig) -> String {
         """
         あなたは Siding (コードレビューツール) の中で、次の GitHub の Pull Request のレビューを手伝っています。
         カレントディレクトリは、この PR の head をチェックアウトした git worktree です。
 
         - PR: \(detail.htmlURL.absoluteString)
-        - タイトル: \(detail.title)
-        - base: \(detail.baseRef) / head: \(detail.headRef) (\(detail.headSHA))
+        - head の commit: \(detail.headSHA)
 
         ## 守ること
         - GitHub へのコメント投稿 (`gh pr comment`、`gh pr review`、`gh api` での review やコメントの作成など) は自分でしない。投稿は Siding (アプリ) が利用者の決定に従って行う
@@ -57,11 +58,21 @@ nonisolated enum ClaudeLauncher {
         "\(detail.htmlURL.absoluteString) をレビューして。指摘は追加の指示どおり指摘ファイルにも書き出して"
     }
 
-    /// 改行を空白 1 つに置き換えて 1 行にする (依頼文は 1 行で端末に送るため)
-    private static func oneLine(_ text: String) -> String {
-        text.replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
+    /// 改行とタブを空白 1 つに置き換えて 1 行にし、ほかの制御文字 (ESC など) は取り除く。
+    /// 依頼文は 1 行で端末に打ち込むので、指摘の title などに制御文字が混ざっていると端末や Claude Code の入力欄を操作できてしまう
+    static func oneLine(_ text: String) -> String {
+        var result = String.UnicodeScalarView()
+        for scalar in text.replacingOccurrences(of: "\r\n", with: " ").unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .lineSeparator, .paragraphSeparator:
+                result.append(" ")
+            case .control:
+                if scalar == "\n" || scalar == "\r" || scalar == "\t" { result.append(" ") }
+            default:
+                result.append(scalar)
+            }
+        }
+        return String(result)
     }
 
     /// 指摘について相談するときの書き出し (1 行、末尾は空白)。続きは利用者が打つ
