@@ -70,10 +70,12 @@ nonisolated extension ReviewClient: PendingReviewAPI {
         try Self.checked("submit") { try Self.parseMutation(data) }
     }
 
-    /// 応答を読む。GraphQL は errors や null の結果も HTTP 200 で返すので、ここで失敗をログに残す
+    /// 応答を読んで、結果をログに残す。GraphQL は errors や null の結果も HTTP 200 で返すので、成否は応答の中身で決める
     private static func checked<T>(_ operation: String, _ parse: () throws -> T) throws -> T {
         do {
-            return try parse()
+            let result = try parse()
+            Log.network.info("graphql \(operation, privacy: .public) succeeded")
+            return result
         } catch {
             Log.network.error("graphql \(operation, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             throw error
