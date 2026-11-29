@@ -108,8 +108,8 @@ nonisolated enum ClaudeLauncher {
     /// 指摘の title などは入れず、id と URL だけで指す。items が空なら総評の書き直しだけ
     static func summaryPrompt(items: [(finding: Finding, commentURL: URL)], headSHA: String) -> String {
         // セッションが古いシステムプロンプトのまま (summary の形を知らない) でも書けるように、形をここにも書く
-        let shape = #"{"verdict": "merge | fix_first | discuss", "reason": "理由の要約", "checks": ["マージ前に利用者が確かめること"], "commit": "\#(headSHA)"}"#
-        let rewrite = "PR 全体の総評を指摘ファイルの summary に書き直して。summary はファイルのトップレベルに findings と並べて置く \(shape) の形のオブジェクトにする (verdict は マージしてよい / 直してから / 要相談)。GitHub には投稿しない"
+        let shape = #"{"verdict": "fix_first", "reason": "理由の要約", "checks": ["マージ前に利用者が確かめること"], "commit": "\#(headSHA)"}"#
+        let rewrite = "PR 全体の総評を指摘ファイルの summary に書き直して。summary はファイルのトップレベルに findings と並べて置く \(shape) の形のオブジェクトにする。verdict は merge (マージしてよい) / fix_first (直してから) / discuss (要相談) のどれか 1 つの英語の値。GitHub には投稿しない"
         if items.isEmpty {
             return oneLine(rewrite)
         }

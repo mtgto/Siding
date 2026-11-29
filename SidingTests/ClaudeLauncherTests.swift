@@ -154,7 +154,9 @@ struct ClaudeLauncherTests {
     func summaryPromptSpellsOutSummaryShape(withItems: Bool) {
         let url = URL(string: "https://github.com/octo/app/pull/12#discussion_r1")!
         let prompt = ClaudeLauncher.summaryPrompt(items: withItems ? [(finding(title: "T"), url)] : [], headSHA: "abc123")
-        #expect(prompt.contains(#""verdict": "merge | fix_first | discuss""#))
+        #expect(prompt.contains(#""verdict": "fix_first""#))
+        // 値は英語の 3 つのどれかで、日本語は意味の説明だと分かるように書く
+        #expect(prompt.contains("merge (マージしてよい) / fix_first (直してから) / discuss (要相談) のどれか 1 つの英語の値"))
         #expect(prompt.contains(#""reason""#))
         #expect(prompt.contains(#""checks""#))
         #expect(prompt.contains(#""commit": "abc123""#))
