@@ -118,7 +118,7 @@ nonisolated enum FindingsFile {
         guard let commit = dict["commit"] as? String, !commit.isEmpty else { return fail("commit がありません") }
         var checks: [String] = []
         if let rawChecks = dict["checks"], !(rawChecks is NSNull) {
-            guard let values = rawChecks as? [Any], let strings = values as? [String] else {
+            guard let strings = rawChecks as? [String] else {
                 return fail("checks が文字列の配列ではありません")
             }
             checks = strings

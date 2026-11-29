@@ -166,6 +166,12 @@ struct FindingTests {
         #expect(result.summary?.checks == [])
     }
 
+    @Test func nullSummaryChecksParseAsEmpty() throws {
+        let result = try parse(#"{"summary": {"verdict": "merge", "reason": "R", "checks": null, "commit": "c"}, "findings": []}"#)
+        #expect(result.summary?.checks == [])
+        #expect(result.problems.isEmpty)
+    }
+
     @Test func missingSummaryIsNotAProblem() throws {
         let result = try parse(#"{"findings": []}"#)
         #expect(result.summary == nil)

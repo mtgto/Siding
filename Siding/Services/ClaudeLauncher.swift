@@ -33,7 +33,7 @@ nonisolated enum ClaudeLauncher {
           "summary": {
             "verdict": "merge | fix_first | discuss (マージしてよい / 直してから / 要相談)",
             "reason": "そう判断した理由。短い文で",
-            "checks": ["確かめたこと (任意)"],
+            "checks": ["マージ前に利用者が確かめること (任意。なければ空配列か省略)"],
             "commit": "総評を書いたときの head の commit SHA (\(detail.headSHA) など)"
           },
           "findings": [
@@ -107,12 +107,12 @@ nonisolated enum ClaudeLauncher {
     /// 送信済みの指摘の対応状況を確かめて、PR 全体の総評を書き直してもらう依頼 (1 行)。
     /// 指摘の title などは入れず、id と URL だけで指す。items が空なら総評の書き直しだけ
     static func summaryPrompt(items: [(finding: Finding, commentURL: URL)], headSHA: String) -> String {
-        let rewrite = "PR 全体の総評を指摘ファイルの summary に書き直して。commit に \(headSHA) を書いて、reason には直った件数と残っている指摘も書いて。GitHub には投稿しない"
+        let rewrite = "PR 全体の総評を指摘ファイルの summary に書き直して。commit に \(headSHA) を書いて。GitHub には投稿しない"
         if items.isEmpty {
             return oneLine(rewrite)
         }
         let list = items.map { "\($0.finding.id) (\($0.commentURL.absoluteString))" }.joined(separator: "、")
-        return oneLine("次の送信済みの指摘について、レビュースレッド (URL) の返信と、指摘の後のコミットを `gh` と git で確かめて: \(list)。指摘ファイルのその指摘の follow_up に 修正済み / 未修正 / 返信で解決 / 要相談 のどれかと理由を、follow_up_commit に \(headSHA) を書いて。指摘ファイルにその指摘がなければ、severity / path / line / side / title / body を付けて戻してから書いて。送信済みの指摘を戻すときは同じ id を使ってよい。そのあと\(rewrite)")
+        return oneLine("次の送信済みの指摘について、レビュースレッド (URL) の返信と、指摘の後のコミットを `gh` と git で確かめて: \(list)。指摘ファイルのその指摘の follow_up に 修正済み / 未修正 / 返信で解決 / 要相談 のどれかと理由を、follow_up_commit に \(headSHA) を書いて。指摘ファイルにその指摘がなければ、severity / path / line / side / title / body を付けて戻してから書いて。送信済みの指摘を戻すときは同じ id を使ってよい。そのあと\(rewrite)。reason には直った件数と残っている指摘も書いて")
     }
 
     /// スレッドへの返信の下書きを書いてもらう依頼 (1 行)

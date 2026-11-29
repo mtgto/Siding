@@ -122,6 +122,7 @@ struct ClaudeLauncherTests {
         #expect(prompt.contains(#""summary""#))
         #expect(prompt.contains("merge | fix_first | discuss"))
         #expect(prompt.contains("summary を消さない"))
+        #expect(prompt.contains("マージ前"))
     }
 
     @Test func initialPromptAsksForSummary() {
@@ -133,6 +134,7 @@ struct ClaudeLauncherTests {
         let prompt = ClaudeLauncher.summaryPrompt(items: [(finding(title: "T"), url)], headSHA: "abc123")
         #expect(prompt.contains("f3 (https://github.com/octo/app/pull/12#discussion_r1)"))
         #expect(prompt.contains("follow_up"))
+        #expect(prompt.contains("直った"))
         #expect(prompt.contains("summary"))
         #expect(prompt.contains("abc123"))
         #expect(!prompt.contains("\n"))
@@ -143,6 +145,14 @@ struct ClaudeLauncherTests {
         #expect(prompt.contains("summary"))
         #expect(prompt.contains("abc123"))
         #expect(!prompt.contains("follow_up"))
+        #expect(!prompt.contains("直った"))
+        #expect(prompt.contains("GitHub には投稿しない"))
+    }
+
+    @Test func summaryPromptWithoutItemsIsOneLineEvenWithControlCharactersInHeadSHA() {
+        let prompt = ClaudeLauncher.summaryPrompt(items: [], headSHA: "fff\n000\u{1B}")
+        #expect(!prompt.contains("\n") && !prompt.contains("\r") && !prompt.contains("\u{1B}"))
+        #expect(prompt.contains("fff 000"))
     }
 
     @Test func restoringPromptsAskForValidShapeAndAllowSameId() {

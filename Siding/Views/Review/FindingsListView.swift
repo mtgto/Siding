@@ -40,6 +40,7 @@ struct FindingsListView: View {
                             summary: list.summary,
                             isStale: actions.headSHA.map { list.isSummaryStale(headSHA: $0) } ?? false,
                             canAskClaude: actions.canAskClaude,
+                            hasFollowUpTargets: !followUpTargets.isEmpty,
                             request: { actions.requestSummary(followUpTargets) })
                     }
                     Section("未決 (\(list.undecided.count))") {

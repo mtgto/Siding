@@ -146,6 +146,36 @@ struct FindingListTests {
         #expect(self.list().summary?.reason == "R")
     }
 
+    @Test func summarySurvivesMissingFile() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        list.ingest(file([entry("f1")], summary: ["verdict": "merge", "reason": "R", "commit": head]))
+        list.ingest(nil)
+        #expect(list.findings.isEmpty)
+        #expect(list.summary?.reason == "R")
+    }
+
+    @Test func summarySurvivesInvalidJSON() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        list.ingest(file([entry("f1")], summary: ["verdict": "merge", "reason": "R", "commit": head]))
+        let broken = Data("{\"findings\": [".utf8)
+        list.ingest(broken)
+        #expect(list.summary?.reason == "R")
+        list.ingest(broken)
+        #expect(list.summary?.reason == "R")
+    }
+
+    @Test func newValidSummaryReplacesOldAndIsSaved() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        list.ingest(file([entry("f1")], summary: ["verdict": "merge", "reason": "R", "commit": head]))
+        list.ingest(file([entry("f1")], summary: ["verdict": "fix_first", "reason": "R2", "commit": head]))
+        #expect(list.summary?.verdict == .fixFirst)
+        #expect(list.summary?.reason == "R2")
+        #expect(self.list().summary?.reason == "R2")
+    }
+
     @Test func brokenSummaryKeepsPreviousAndReportsProblem() {
         defer { try? FileManager.default.removeItem(at: dir) }
         let list = list()

@@ -6,7 +6,16 @@ struct SummaryCard: View {
     /// 総評が今の head より古いコミットのものか
     let isStale: Bool
     let canAskClaude: Bool
+    /// 確かめる送信済みの指摘 (未解決のスレッド) があるか
+    let hasFollowUpTargets: Bool
     let request: () -> Void
+
+    private var helpText: String {
+        if !canAskClaude { return "Claude が起動しているときに使えます" }
+        return hasFollowUpTargets
+            ? "未解決の送信済みの指摘が直ったかを Claude に確かめさせ、総評を書き直させる"
+            : "Claude に総評を書き直させる (確かめる送信済みの指摘はありません)"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -44,9 +53,7 @@ struct SummaryCard: View {
                 Button("修正を確認して総評を更新", action: request)
                     .controlSize(.small)
                     .disabled(!canAskClaude)
-                    .help(canAskClaude
-                          ? "未解決の送信済みの指摘が直ったかを Claude に確かめさせ、総評を書き直させる"
-                          : "Claude が起動しているときに使えます")
+                    .help(helpText)
             }
         }
         .padding(.vertical, 4)
