@@ -213,17 +213,19 @@ private struct FindingSummary: View {
                     // 経過時間で幅が毎秒変わるので、バッジより後ろに置く
                     switch fixProgress {
                     case .requested(let since):
-                        ProgressView().controlSize(.mini)
+                        Spacer(minLength: 4)
                         Text("修正案を依頼済み (\(since, style: .relative)前)")
                             .font(.caption2.monospacedDigit())
                             .lineLimit(1)
                             .foregroundStyle(.secondary)
-                    case .trying(let since):
                         ProgressView().controlSize(.mini)
+                    case .trying(let since):
+                        Spacer(minLength: 4)
                         Text("修正案を試し中 (\(since, style: .relative)前から)")
                             .font(.caption2.monospacedDigit())
                             .lineLimit(1)
                             .foregroundStyle(.secondary)
+                        ProgressView().controlSize(.mini)
                     case .failed:
                         Badge(text: "修正案を試せなかった", color: .red)
                     case .none, .verified:
