@@ -43,6 +43,9 @@ final class ClaudePane {
     private(set) var notice: String?
     /// `--resume` がすぐに失敗した。「新しいセッションで開始」を出す
     private(set) var sessionMayBeMissing = false
+    /// worktree をチェックアウトした head (dirty で進められなかったときは変えない)
+    private(set) var worktreeHeadSHA: String?
+    private(set) var isUpdatingWorktree = false
     /// いま表示しているターミナル
     private(set) var terminal: (any ClaudeTerminal)?
 
@@ -102,7 +105,9 @@ final class ClaudePane {
         sessionMayBeMissing = false
 
         do {
-            _ = try await WorktreeManager(config: config, runner: runner).prepare(ref, headSHA: detail.headSHA)
+            let headSHA = detail.headSHA
+            _ = try await WorktreeManager(config: config, runner: runner).prepare(ref, headSHA: headSHA)
+            worktreeHeadSHA = headSHA
         } catch WorktreeError.dirty {
             // Claude が修正案を試している途中などなので、worktree は消さずにそのまま起動する
             notice = WorktreeError.dirty.localizedDescription
@@ -142,6 +147,28 @@ final class ClaudePane {
     /// PR を読み込み直したときに呼ぶ。動いているセッションはそのままで、次の起動 (再接続) から新しい head を使う
     func update(detail: PRDetail) {
         self.detail = detail
+    }
+
+    var worktreeIsBehind: Bool {
+        state == .running && worktreeHeadSHA != nil && worktreeHeadSHA != detail.headSHA
+    }
+
+    /// 動いている Claude はそのままで worktree だけ最新の head に進める。
+    /// 会話を切らずに済ませるため terminate しない (ファイルは Claude が次に読むときに新しくなる)
+    func updateWorktree() async {
+        guard let config, !isUpdatingWorktree else { return }
+        isUpdatingWorktree = true
+        defer { isUpdatingWorktree = false }
+        notice = nil
+        let headSHA = detail.headSHA
+        do {
+            _ = try await WorktreeManager(config: config, runner: runner).prepare(ref, headSHA: headSHA)
+            worktreeHeadSHA = headSHA
+        } catch WorktreeError.dirty {
+            notice = WorktreeError.dirty.localizedDescription
+        } catch {
+            notice = error.localizedDescription
+        }
     }
 
     /// 呼び出し側のタスクとは別に起動する (ビューの .task がキャンセルされても準備を中断しない)

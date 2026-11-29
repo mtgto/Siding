@@ -121,6 +121,59 @@ struct ClaudePaneTests {
         #expect(h.pane.notice != nil)
     }
 
+    @Test func startRemembersWorktreeHead() async {
+        let h = harness(config: config, stdout: "up-to-date\n")
+        #expect(h.pane.worktreeHeadSHA == nil)
+        await h.pane.start()
+        #expect(h.pane.worktreeHeadSHA == "bbb")
+        #expect(!h.pane.worktreeIsBehind)
+    }
+
+    @Test func startDirtyDoesNotRememberHead() async {
+        let h = harness(config: config, stdout: "dirty\n")
+        await h.pane.start()
+        #expect(h.pane.worktreeHeadSHA == nil)
+    }
+
+    @Test func updateWorktreeAdvancesWithoutRestarting() async throws {
+        let h = harness(config: config, stdout: "updated\n")
+        await h.pane.start()
+        let terminal = try #require(h.terminals.first)
+        h.pane.update(detail: PRDetail(
+            title: "T", bodyHTML: "", authorLogin: nil, htmlURL: detail.htmlURL,
+            baseRef: "main", headRef: "topic", baseSHA: "aaa", headSHA: "ccc", isDraft: false))
+        #expect(h.pane.worktreeIsBehind)
+        await h.pane.updateWorktree()
+        #expect(h.pane.worktreeHeadSHA == "ccc")
+        #expect(!h.pane.worktreeIsBehind)
+        #expect(!h.pane.isUpdatingWorktree)
+        #expect(!terminal.terminated)
+        #expect(h.terminals.count == 1)
+        #expect(h.pane.state == .running)
+    }
+
+    @Test func updateWorktreeDirtyKeepsOldHeadAndNotices() async throws {
+        let runner = SequenceRunner(stdouts: ["created\n", "dirty\n"])
+        let h = harness(config: config, runner: runner)
+        await h.pane.start()
+        h.pane.update(detail: PRDetail(
+            title: "T", bodyHTML: "", authorLogin: nil, htmlURL: detail.htmlURL,
+            baseRef: "main", headRef: "topic", baseSHA: "aaa", headSHA: "ccc", isDraft: false))
+        await h.pane.updateWorktree()
+        #expect(h.pane.worktreeHeadSHA == "bbb")
+        #expect(h.pane.worktreeIsBehind)
+        #expect(h.pane.notice == WorktreeError.dirty.localizedDescription)
+        #expect(h.terminals.first?.terminated == false)
+    }
+
+    @Test func updateWorktreeFailureShowsMessage() async {
+        let runner = SequenceRunner(stdouts: ["created\n", ""], statuses: [0, 1], stderrs: ["", "boom"])
+        let h = harness(config: config, runner: runner)
+        await h.pane.start()
+        await h.pane.updateWorktree()
+        #expect(h.pane.notice == "boom")
+    }
+
     @Test func prepareFailureIsShownWithoutLaunching() async {
         let h = harness(config: config, stdout: "", status: 1, stderr: "error: Unable to connect to the server")
         await h.pane.start()
@@ -350,5 +403,22 @@ final class SlowRunner: CommandRunner {
     func run(_ argv: [String]) async throws -> CommandResult {
         try? await Task.sleep(for: .milliseconds(100))
         return result
+    }
+}
+
+/// 呼ばれるたびに、決められた順の結果を返す runner
+final class SequenceRunner: CommandRunner {
+    private let results: [CommandResult]
+    private let index = Mutex(0)
+
+    init(stdouts: [String], statuses: [Int32]? = nil, stderrs: [String]? = nil) {
+        results = stdouts.enumerated().map {
+            CommandResult(status: statuses?[$0.offset] ?? 0, stdout: $0.element, stderr: stderrs?[$0.offset] ?? "")
+        }
+    }
+
+    func run(_ argv: [String]) async throws -> CommandResult {
+        let i = index.withLock { value -> Int in defer { value += 1 }; return value }
+        return results[min(i, results.count - 1)]
     }
 }

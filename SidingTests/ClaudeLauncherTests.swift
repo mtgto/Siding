@@ -85,6 +85,42 @@ struct ClaudeLauncherTests {
         #expect(prompts[0].contains("一行目 二行目 三行目 四行目"))
     }
 
+    @Test func followUpPromptsAreSingleLine() {
+        let broken = finding(title: "一行目\n二行目\u{1B}[31m")
+        let url = URL(string: "https://github.com/octo/app/pull/12#discussion_r99")!
+        let prompts = [
+            ClaudeLauncher.followUpPrompt(items: [(broken, url)], headSHA: "fff"),
+            ClaudeLauncher.replyDraftPrompt(finding: broken, commentURL: url),
+        ]
+        for prompt in prompts {
+            #expect(!prompt.contains("\n") && !prompt.contains("\r") && !prompt.contains("\u{1B}"))
+            #expect(prompt.contains("f3"))
+            #expect(prompt.contains(url.absoluteString))
+            #expect(prompt.contains("GitHub には投稿しない"))
+        }
+        #expect(prompts[0].contains("fff"))
+        #expect(prompts[0].contains("follow_up_commit"))
+        #expect(prompts[1].contains("reply_draft"))
+    }
+
+    @Test func followUpPromptListsEveryItem() {
+        var second = finding()
+        second = Finding(
+            id: "f9", severity: .ask, path: "a.rb", line: 1, startLine: nil, side: .right,
+            commit: nil, title: "t", body: "b", suggestion: nil, verified: nil, source: .myReview)
+        let u1 = URL(string: "https://github.com/o/a/pull/1#discussion_r1")!
+        let u2 = URL(string: "https://github.com/o/a/pull/1#discussion_r2")!
+        let prompt = ClaudeLauncher.followUpPrompt(items: [(finding(), u1), (second, u2)], headSHA: "fff")
+        #expect(prompt.contains("f3 (\(u1.absoluteString))、f9 (\(u2.absoluteString))"))
+    }
+
+    @Test func systemPromptDescribesFollowUpKeys() {
+        let prompt = ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config)
+        for key in ["\"follow_up\"", "\"follow_up_commit\"", "\"reply_draft\""] {
+            #expect(prompt.contains(key), "schema key \(key)")
+        }
+    }
+
     @Test func systemPromptOmitsAuthorControlledTitleAndBranches() {
         let prompt = ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config)
         #expect(!prompt.contains("Fix the user's N+1"))

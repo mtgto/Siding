@@ -43,7 +43,10 @@ nonisolated enum ClaudeLauncher {
               "suggestion": "置き換えるコード (任意。GitHub の suggestion ブロックになる)",
               "verified": "修正案をテストで確かめたなら、そのコマンドと結果。試せなかったときはその理由 (任意)",
               "fix_status": "修正案を試している間は trying、テストが通ったら verified、試せなかったら failed (任意。修正案を試すときだけ書く)",
-              "source": "my-review | user (利用者に頼まれて追加した指摘は user)"
+              "source": "my-review | user (利用者に頼まれて追加した指摘は user)",
+              "follow_up": "送信済みの指摘の対応状況を確かめたときだけ。修正済み / 未修正 / 返信で解決 / 要相談 のどれかと理由",
+              "follow_up_commit": "follow_up を書いたときの head の commit SHA",
+              "reply_draft": "頼まれたときだけ。スレッドへの返信の下書き (投稿は Siding が行う)"
             }
           ]
         }
@@ -91,6 +94,17 @@ nonisolated enum ClaudeLauncher {
     static func recheckPrompt(finding: Finding, headSHA: String) -> String {
         let old = finding.commit.map { "古いコミット \($0.prefix(7)) に対するもの。" } ?? "古いコミットに対するもの。"
         return oneLine("指摘ファイルの指摘 \(finding.id) (\(finding.title)) は\(old)現在の head \(headSHA) の差分で、まだ当てはまるか確かめて。当てはまるなら id は変えずに path / line / start_line / side を今の差分に合わせ、commit を \(headSHA) にして更新して。当てはまらなければ指摘ファイルからその指摘を消して、理由を教えて")
+    }
+
+    /// 送信済みの指摘の対応状況を確かめてもらう依頼 (1 行)。指摘の title などは入れず、id と URL だけで指す
+    static func followUpPrompt(items: [(finding: Finding, commentURL: URL)], headSHA: String) -> String {
+        let list = items.map { "\($0.finding.id) (\($0.commentURL.absoluteString))" }.joined(separator: "、")
+        return oneLine("次の送信済みの指摘について、レビュースレッド (URL) の返信と、指摘の後のコミットを `gh` と git で確かめて: \(list)。指摘ファイルのその指摘の follow_up に 修正済み / 未修正 / 返信で解決 / 要相談 のどれかと理由を、follow_up_commit に \(headSHA) を書いて。指摘ファイルにその指摘がなければ、同じ id で path / line / title / body を戻してから書いて。GitHub には投稿しない")
+    }
+
+    /// スレッドへの返信の下書きを書いてもらう依頼 (1 行)
+    static func replyDraftPrompt(finding: Finding, commentURL: URL) -> String {
+        oneLine("送信済みの指摘 \(finding.id) のレビュースレッド (\(commentURL.absoluteString)) を読んで、返信の下書きを指摘ファイルのその指摘の reply_draft に書いて。指摘ファイルにその指摘がなければ、同じ id で path / line / title / body を戻してから書いて。GitHub には投稿しない")
     }
 
     /// Siding が読めなかった指摘ファイルを書き直してもらう依頼 (1 行)
