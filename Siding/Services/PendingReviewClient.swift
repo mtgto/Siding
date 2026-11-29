@@ -97,7 +97,10 @@ nonisolated extension ReviewClient: PendingReviewAPI {
 
     static func parseAddedCommentID(_ data: Data) throws -> String {
         let response = try decodeResponse(AddThreadData.self, data)
-        guard let id = response.addPullRequestReviewThread?.thread?.comments.nodes.first?.id else { throw GitHubError.invalidResponse }
+        guard let payload = response.addPullRequestReviewThread else { throw GitHubError.invalidResponse }
+        // 行が差分にないと、GitHub は errors なしで thread を null にする
+        guard let thread = payload.thread else { throw PendingReviewClientError.lineNotInDiff }
+        guard let id = thread.comments.nodes.first?.id else { throw GitHubError.invalidResponse }
         return id
     }
 
@@ -246,4 +249,16 @@ private nonisolated struct AddThreadData: Decodable, Sendable {
     struct Comments: Decodable, Sendable { let nodes: [Comment] }
     struct Comment: Decodable, Sendable { let id: String }
     let addPullRequestReviewThread: Payload?
+}
+
+nonisolated enum PendingReviewClientError: LocalizedError, Equatable, Sendable {
+    /// GitHub が行コメントを作らなかった
+    case lineNotInDiff
+
+    var errorDescription: String? {
+        switch self {
+        case .lineNotInDiff:
+            "GitHub が行コメントを作りませんでした。指摘の行が PR の差分にない可能性があります (このファイルが PR で変更されていないなど)。"
+        }
+    }
 }

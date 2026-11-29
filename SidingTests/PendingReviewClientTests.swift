@@ -30,6 +30,12 @@ struct PendingReviewClientTests {
         #expect(try ReviewClient.parseAddedCommentID(Data(json.utf8)) == "C_1")
     }
 
+    @Test func nullThreadMeansLineIsNotInDiff() {
+        // 差分にない行 (PR に含まれないファイルなど) には、GitHub はエラーなしで thread: null を返す
+        let json = #"{"data":{"addPullRequestReviewThread":{"thread":null}}}"#
+        #expect(throws: PendingReviewClientError.lineNotInDiff) { try ReviewClient.parseAddedCommentID(Data(json.utf8)) }
+    }
+
     @Test func mutationErrorsBecomeGraphQLError() {
         let json = #"{"data":null,"errors":[{"message":"Line could not be resolved"}]}"#
         func expectGraphQLError(_ body: () throws -> Void) {
