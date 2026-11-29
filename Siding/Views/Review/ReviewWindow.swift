@@ -41,6 +41,8 @@ struct ReviewWindow: View {
     @State private var findingSheet: FindingSheet?
     /// 差分の範囲を切り替えられなかった理由 (アラートで出す)
     @State private var rangeErrorMessage: String?
+    /// 差分ビューのスレッドを解決済みにする・未解決に戻すのに失敗したとき
+    @State private var threadResolveError: (title: String, message: String)?
 
     private var options: DiffViewOptions { DiffViewOptions(diffStyle: diffStyle, expandAll: expandAll) }
 
@@ -234,6 +236,9 @@ struct ReviewWindow: View {
                 selectedFinding = id
                 findingActions(findingList, session: session).perform(action, on: finding)
             }
+            web.onSetThreadResolved = { threadID, resolved in
+                Task { await setThreadResolved(threadID, resolved: resolved, in: session) }
+            }
         }
         .sheet(isPresented: $isSubmitPresented) {
             if let findingList {
@@ -255,6 +260,11 @@ struct ReviewWindow: View {
             // 一覧に出たばかり (nil から) は更新とみなさない。一覧にない PR は自動では更新しない
             guard let old, let new, old != new else { return }
             Task { await checkForUpdates(session) }
+        }
+        .alert(threadResolveError?.title ?? "", isPresented: Binding(get: { threadResolveError != nil }, set: { if !$0 { threadResolveError = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(threadResolveError?.message ?? "")
         }
         .alert("差分の範囲を切り替えられませんでした", isPresented: Binding(get: { rangeErrorMessage != nil }, set: { if !$0 { rangeErrorMessage = nil } })) {
             Button("OK") {}
@@ -398,6 +408,23 @@ struct ReviewWindow: View {
         if let findingList { await updateChangedPaths(findingList, session: session) }
     }
 
+    /// 差分ビューのスレッドの解決ボタン。確認せずにすぐ GitHub に反映し (指摘リストのボタンと同じ)、スレッドを取り直して描き直す。
+    /// 失敗しても描き直して、押せなくなったボタンを元に戻す
+    private func setThreadResolved(_ threadID: String, resolved: Bool, in session: ReviewSession) async {
+        do {
+            if let findingList {
+                try await findingList.setThreadResolved(threadID, resolved: resolved)
+            } else {
+                guard let api = Self.makeAPI() else { throw FindingListError.noToken }
+                try await api.setResolved(threadID: threadID, resolved: resolved)
+            }
+        } catch {
+            threadResolveError = (resolved ? "解決済みにできませんでした" : "未解決に戻せませんでした", error.localizedDescription)
+        }
+        // 取り直せなくても、押せなくなったボタンを戻すために描き直す
+        await refreshAfterWrite(session, rerenderOnFailure: true)
+    }
+
     /// 送信済みの指摘のスレッドの最初のコメントのコミットごとに、head までに変わったファイルを求める (「コード変更あり」の判定)
     private func updateChangedPaths(_ list: FindingList, session: ReviewSession) async {
         guard let headSHA = session.detail?.headSHA else { return }
@@ -464,8 +491,11 @@ struct ReviewWindow: View {
 
     /// pending review に積んだ・外したあと: スレッドを取り直して決定を合わせ、表示中のファイルを描き直す
     /// (自分の pending のコメントが差分に「未送信」で出る)
-    private func refreshAfterWrite(_ session: ReviewSession) async {
-        guard let fetchedAt = await session.refreshThreads() else { return }
+    private func refreshAfterWrite(_ session: ReviewSession, rerenderOnFailure: Bool = false) async {
+        guard let fetchedAt = await session.refreshThreads() else {
+            if rerenderOnFailure { await show(session.selection, in: session) }
+            return
+        }
         threadsFetchedAt = fetchedAt
         findingList?.reconcile(threads: session.threads, fetchedAt: fetchedAt)
         await show(session.selection, in: session)

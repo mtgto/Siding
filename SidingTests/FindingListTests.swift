@@ -644,6 +644,51 @@ struct FindingListTests {
         #expect(list.busyIDs.isEmpty)
     }
 
+    @Test func replyDraftIsUnansweredUntilRepliedWithIt() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.reconcile(
+            threads: [fullThread("T1", comments: [comment("C-a.swift", mine: true)])],
+            fetchedAt: Date(timeIntervalSince1970: 0))
+        let decision = try #require(list.submitted.first)
+        #expect(!list.hasUnansweredReplyDraft(decision))
+
+        var drafted = entry("f1", path: "a.swift")
+        drafted["reply_draft"] = "下書き 1"
+        list.ingest(file([drafted]))
+        #expect(list.hasUnansweredReplyDraft(decision))
+
+        // 下書きを初期値にした返信を積んだら、その下書きは返信済み (記録に残るので開き直しても同じ)
+        try await list.reply("f1", body: "書き換えた返信", headSHA: head, draft: "下書き 1")
+        #expect(!list.hasUnansweredReplyDraft(decision))
+        #expect(FindingRecordStore.load(from: recordURL).decisions["f1"]?.answeredReplyDraft == "下書き 1")
+
+        // Claude が新しい下書きを書いたら、また未返信
+        drafted["reply_draft"] = "下書き 2"
+        list.ingest(file([drafted]))
+        #expect(list.hasUnansweredReplyDraft(decision))
+    }
+
+    @Test func replyWithoutDraftKeepsDraftUnanswered() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.reconcile(
+            threads: [fullThread("T1", comments: [comment("C-a.swift", mine: true)])],
+            fetchedAt: Date(timeIntervalSince1970: 0))
+        api.setState(PendingReviewState(
+            pullRequestID: "PR1", review: PendingReview(id: "R9", commitOID: "x", commentCount: 0)))
+        let decision = try #require(list.submitted.first)
+        try await list.reply("f1", body: "返信", headSHA: head)
+        var drafted = entry("f1", path: "a.swift")
+        drafted["reply_draft"] = "下書き"
+        list.ingest(file([drafted]))
+        #expect(list.hasUnansweredReplyDraft(decision))
+    }
+
     @Test func replyCreatesPendingReviewWhenNone() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }
         let api = withReview()
@@ -687,6 +732,29 @@ struct FindingListTests {
         let row = try #require(logRows("thread_resolved").first)
         #expect(row["id"] as? String == "f1")
         #expect(row["resolved"] as? Bool == true)
+    }
+
+    @Test func resolveThreadFromDiffLogsOnlyForSubmittedFindings() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.reconcile(
+            threads: [
+                fullThread("T1", comments: [comment("C-a.swift", mine: true)]),
+                fullThread("T-other", comments: [comment("C-other")]),
+            ],
+            fetchedAt: Date(timeIntervalSince1970: 0))
+
+        // 送信済みの指摘のスレッドは、指摘リストのボタンと同じく行動ログに残す
+        try await list.setThreadResolved("T1", resolved: true)
+        #expect(api.calls.last == .resolve(threadID: "T1", resolved: true))
+        #expect(logRows("thread_resolved").first?["id"] as? String == "f1")
+
+        // Siding が送っていないスレッドも resolve できる (指摘ではないので行動ログには残さない)
+        try await list.setThreadResolved("T-other", resolved: false)
+        #expect(api.calls.last == .resolve(threadID: "T-other", resolved: false))
+        #expect(logRows("thread_resolved").count == 1)
     }
 
     @Test func deletePendingReplyIgnoresOthersAndSubmittedComments() async throws {

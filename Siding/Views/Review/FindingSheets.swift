@@ -113,6 +113,8 @@ struct ReplySheet: View {
     let list: FindingList
     let decision: FindingDecision
     let headSHA: String
+    /// 初期値にした Claude の下書き
+    let draft: String?
     /// 積んだあとに呼ぶ。スレッドを取り直して差分を描き直す
     let afterWrite: () async -> Void
 
@@ -126,6 +128,7 @@ struct ReplySheet: View {
         self.decision = decision
         self.headSHA = headSHA
         self.afterWrite = afterWrite
+        self.draft = draft
         _replyBody = State(initialValue: draft ?? "")
     }
 
@@ -165,7 +168,7 @@ struct ReplySheet: View {
         errorMessage = nil
         Task {
             do {
-                try await list.reply(decision.finding.id, body: replyBody, headSHA: headSHA)
+                try await list.reply(decision.finding.id, body: replyBody, headSHA: headSHA, draft: draft)
                 dismiss()
                 await afterWrite()
             } catch {

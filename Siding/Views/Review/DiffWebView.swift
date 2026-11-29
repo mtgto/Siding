@@ -20,6 +20,8 @@ final class DiffWebController {
     @ObservationIgnored var onFindingClicked: (String) -> Void = { _ in }
     /// 指摘のカードのボタンが押されたときに、指摘の ID と操作を受け取る
     @ObservationIgnored var onFindingAction: (String, FindingAction) -> Void = { _, _ in }
+    /// スレッドの「解決済みにする」「未解決に戻す」。引数はスレッドの ID と、するべき状態
+    @ObservationIgnored var onSetThreadResolved: (String, Bool) -> Void = { _, _ in }
     private let receiver = MessageReceiver()
     private var isReady = false
     private var pending = PendingCalls<@MainActor () async -> Void>()
@@ -101,6 +103,10 @@ final class DiffWebController {
         case "findingAction":
             if let id = message["id"] as? String, let action = (message["action"] as? String).flatMap(FindingAction.init(rawValue:)) {
                 onFindingAction(id, action)
+            }
+        case "setThreadResolved":
+            if let id = message["threadId"] as? String, let resolved = message["resolved"] as? Bool {
+                onSetThreadResolved(id, resolved)
             }
         case "lineClicked":
             // 行の選択はフェーズ 3 (指摘) で使う。いまはログだけ

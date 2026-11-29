@@ -14,6 +14,8 @@ export interface ThreadPayload {
   line: number | null;
   isResolved: boolean;
   isOutdated: boolean;
+  /** 解決済みにする・未解決に戻すことができる (自分の未送信のコメントだけのスレッドはできない) */
+  canResolve: boolean;
   comments: CommentPayload[];
 }
 
@@ -68,5 +70,6 @@ export type OutgoingMessage =
   | { type: 'lineClicked'; path: string; side: 'LEFT' | 'RIGHT'; line: number }
   | { type: 'findingClicked'; id: string }
   | { type: 'findingAction'; id: string; action: FindingAction }
+  | { type: 'setThreadResolved'; threadId: string; resolved: boolean }
   | { type: 'openURL'; url: string }
   | { type: 'error'; message: string };

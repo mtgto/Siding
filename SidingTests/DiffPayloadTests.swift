@@ -19,6 +19,20 @@ struct DiffPayloadTests {
         #expect(json.contains(#""headContent":"x""#))
     }
 
+    @Test func onlyThreadsWithSubmittedCommentsCanBeResolved() throws {
+        let submitted = ThreadPayload.from(thread(id: "t", line: 3))
+        #expect(submitted.canResolve)
+        let json = String(decoding: try JSONEncoder().encode(submitted), as: UTF8.self)
+        #expect(json.contains(#""canResolve":true"#))
+
+        // 積んだばかりの指摘 (未送信のコメントだけ) はまだ GitHub で resolve できない
+        let pending = ReviewThread(
+            id: "p", path: "a.rb", line: 3, originalLine: 3, diffSide: .right, isResolved: false, isOutdated: false,
+            comments: [ReviewComment(id: "c-p", authorLogin: "me", bodyHTML: "", createdAt: Date(timeIntervalSince1970: 0),
+                                     url: URL(string: "https://github.com/o/r/pull/1")!, isPending: true)])
+        #expect(!ThreadPayload.from(pending).canResolve)
+    }
+
     @Test func encodesThreadWithoutLineAsNullAndAuthorAsNull() throws {
         let payload = ThreadPayload.from(thread(id: "t", line: nil, isOutdated: true))
         let json = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)

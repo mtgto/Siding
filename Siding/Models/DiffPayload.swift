@@ -29,9 +29,11 @@ nonisolated struct ThreadPayload: Encodable, Equatable, Sendable {
     let line: Int?
     let isResolved: Bool
     let isOutdated: Bool
+    /// 解決済みにする・未解決に戻すことができる。未送信のコメントだけのスレッド (積んだばかりの指摘) はまだ GitHub で resolve できない
+    let canResolve: Bool
     let comments: [CommentPayload]
 
-    enum CodingKeys: String, CodingKey { case id, side, line, isResolved, isOutdated, comments }
+    enum CodingKeys: String, CodingKey { case id, side, line, isResolved, isOutdated, canResolve, comments }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -40,12 +42,13 @@ nonisolated struct ThreadPayload: Encodable, Equatable, Sendable {
         try container.encode(line, forKey: .line)
         try container.encode(isResolved, forKey: .isResolved)
         try container.encode(isOutdated, forKey: .isOutdated)
+        try container.encode(canResolve, forKey: .canResolve)
         try container.encode(comments, forKey: .comments)
     }
 
     static func from(_ thread: ReviewThread) -> ThreadPayload {
         ThreadPayload(id: thread.id, side: thread.diffSide, line: thread.line, isResolved: thread.isResolved,
-                      isOutdated: thread.isOutdated,
+                      isOutdated: thread.isOutdated, canResolve: thread.comments.contains { !$0.isPending },
                       comments: thread.comments.map {
                           CommentPayload(author: $0.authorLogin, bodyHTML: $0.bodyHTML, createdAt: $0.createdAt,
                                          isPending: $0.isPending, url: $0.url)

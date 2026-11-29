@@ -70,6 +70,10 @@ function clear() {
   window.scrollTo(0, 0);
 }
 
+function setThreadResolved(threadId: string, resolved: boolean) {
+  post({ type: 'setThreadResolved', threadId, resolved });
+}
+
 function renderLineAnnotation(threads: Annotation['threads'], findings: FindingPayload[]): HTMLElement {
   const container = document.createElement('div');
   if (findings.length > 0) {
@@ -81,7 +85,7 @@ function renderLineAnnotation(threads: Annotation['threads'], findings: FindingP
       ),
     );
   }
-  if (threads.length > 0) container.appendChild(renderThreads(threads));
+  if (threads.length > 0) container.appendChild(renderThreads(threads, setThreadResolved));
   return container;
 }
 
@@ -174,7 +178,7 @@ function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPa
         const metadata = annotation.metadata;
         if (!metadata) return undefined;
         return metadata.kind === 'outdated'
-          ? renderOutdatedThreads(metadata.threads)
+          ? renderOutdatedThreads(metadata.threads, setThreadResolved)
           : renderLineAnnotation(metadata.threads, metadata.findings);
       },
       onPostRender(_node, _instance, phase) {

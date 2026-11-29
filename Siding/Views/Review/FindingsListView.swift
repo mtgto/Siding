@@ -146,7 +146,8 @@ struct FindingsListView: View {
         return SubmittedFindingRow(
             decision: decision, latest: latest, followUp: list.followUp(for: decision),
             thread: FollowUp.thread(for: decision, in: list.threads), headSHA: actions.headSHA,
-            isBusy: list.busyIDs.contains(id), isExpanded: selection == id, canAskClaude: actions.canAskClaude,
+            isBusy: list.busyIDs.contains(id), hasUnansweredReplyDraft: list.hasUnansweredReplyDraft(decision),
+            isExpanded: selection == id, canAskClaude: actions.canAskClaude,
             reply: { actions.reply(to: decision, draft: latest.replyDraft) },
             setResolved: { resolved in
                 write(failure: resolved ? "解決済みにできませんでした" : "未解決に戻せませんでした") {

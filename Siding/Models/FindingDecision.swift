@@ -22,6 +22,8 @@ nonisolated struct FindingDecision: Codable, Equatable, Sendable {
     var decidedAt: Date
     /// スレッドを最後に見た時点の最新コメントの時刻 (GitHub の時刻。フェーズ 3 の記録にはない)
     var threadSeenAt: Date? = nil
+    /// 初期値にして返信を積んだ Claude の下書き。指摘ファイルの下書きがこれと違えば「返信の下書きあり」を出す
+    var answeredReplyDraft: String? = nil
 }
 
 /// レビュー送信時のイベント (GitHub の `PullRequestReviewEvent`)

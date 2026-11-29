@@ -195,7 +195,12 @@ a {
   gap: 6px;
   margin-top: 6px;
 }
-.finding-actions button {
+.thread-actions {
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+}
+.finding-actions button,
+.thread-actions button {
   font:
     12px -apple-system,
     sans-serif;
@@ -206,10 +211,12 @@ a {
   background: var(--bg);
   border: 1px solid var(--border);
 }
-.finding-actions button:hover:not(:disabled) {
+.finding-actions button:hover:not(:disabled),
+.thread-actions button:hover:not(:disabled) {
   border-color: var(--accent);
 }
-.finding-actions button:disabled {
+.finding-actions button:disabled,
+.thread-actions button:disabled {
   opacity: 0.5;
   cursor: default;
 }

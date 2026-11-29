@@ -389,8 +389,16 @@ final class FindingList {
         saveRecord()
     }
 
-    /// 返信は pending review に積む (なければ head に作る。`queue` と同じ)
-    func reply(_ id: String, body: String, headSHA: String) async throws {
+    /// Claude の返信の下書きがあり、まだそれを初期値にして返信していない
+    func hasUnansweredReplyDraft(_ decision: FindingDecision) -> Bool {
+        let id = decision.finding.id
+        guard let draft = latestFinding(for: decision).replyDraft else { return false }
+        return record.decisions[id]?.answeredReplyDraft != draft
+    }
+
+    /// 返信は pending review に積む (なければ head に作る。`queue` と同じ)。
+    /// `draft` は返信シートの初期値にした Claude の下書きで、積めたら返信済みとして記録する
+    func reply(_ id: String, body: String, headSHA: String, draft: String? = nil) async throws {
         guard !busyIDs.contains(id) else { return }
         guard let decision = record.decisions[id], decision.state == .submitted else {
             throw FindingListError.findingGone
@@ -409,6 +417,10 @@ final class FindingList {
         }
         _ = try await api.addReply(reviewID: review.id, threadID: thread.id, body: body)
         append(.threadReplied(id: id, body: body))
+        if let draft, record.decisions[id] != nil {
+            record.decisions[id]?.answeredReplyDraft = draft
+            saveRecord()
+        }
     }
 
     /// resolve は pending review と関係なく即時に反映される
@@ -424,6 +436,17 @@ final class FindingList {
 
         try await api.setResolved(threadID: thread.id, resolved: resolved)
         append(.threadResolved(id: id, resolved: resolved))
+    }
+
+    /// 差分ビューのスレッドの解決ボタンから。送信済みの指摘のスレッドなら `setResolved(_:resolved:)` と同じく記録し、
+    /// それ以外 (他の人のスレッドなど) はそのまま GitHub に反映する
+    func setThreadResolved(_ threadID: String, resolved: Bool) async throws {
+        if let decision = submitted.first(where: { FollowUp.thread(for: $0, in: threads)?.id == threadID }) {
+            try await setResolved(decision.finding.id, resolved: resolved)
+            return
+        }
+        guard let api = makeAPI() else { throw FindingListError.noToken }
+        try await api.setResolved(threadID: threadID, resolved: resolved)
     }
 
     /// 自分の未送信の返信だけ消す。送信済みのコメントや他人のコメントは消さない

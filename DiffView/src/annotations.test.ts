@@ -4,7 +4,7 @@ import { buildAnnotations } from './annotations.ts';
 import type { FilePayload, FindingPayload, ThreadPayload } from './protocol.ts';
 
 function thread(id: string, side: 'LEFT' | 'RIGHT', line: number | null): ThreadPayload {
-  return { id, side, line, isResolved: false, isOutdated: line == null, comments: [] };
+  return { id, side, line, isResolved: false, isOutdated: line == null, canResolve: true, comments: [] };
 }
 
 function finding(id: string, side: 'LEFT' | 'RIGHT', line: number, startLine: number | null = null): FindingPayload {

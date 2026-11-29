@@ -9,6 +9,8 @@ struct SubmittedFindingRow: View {
     let thread: ReviewThread?
     let headSHA: String?
     let isBusy: Bool
+    /// Claude の返信の下書きがあり、まだそれで返信していない
+    let hasUnansweredReplyDraft: Bool
     let isExpanded: Bool
     let canAskClaude: Bool
     let reply: () -> Void
@@ -75,6 +77,9 @@ struct SubmittedFindingRow: View {
             if followUp.codeChanged && followUp.state != .codeChanged {
                 Badge(text: "コード変更あり", color: .orange)
             }
+            if hasUnansweredReplyDraft {
+                Badge(text: "返信の下書きあり", color: .teal)
+            }
         }
     }
 
@@ -94,9 +99,23 @@ struct SubmittedFindingRow: View {
                 }
             }
             .padding(.top, 4)
+            if let draft = latest.replyDraft {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Claude の返信の下書き")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(draft)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.teal.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
+            }
             if !isBusy {
                 HStack {
-                    Button("返信…", action: reply)
+                    Button(latest.replyDraft == nil ? "返信…" : "下書きで返信…", action: reply)
                     Button(thread.isResolved ? "未解決に戻す" : "解決済みにする") { setResolved(!thread.isResolved) }
                     Menu {
                         if let url = thread.comments.first?.url {

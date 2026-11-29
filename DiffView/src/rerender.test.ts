@@ -8,7 +8,7 @@ function file(overrides: Partial<FilePayload>): FilePayload {
 }
 
 test('same path and contents with different threads is the same file content', () => {
-  const threads = [{ id: 't1', side: 'RIGHT' as const, line: 3, isResolved: false, isOutdated: false, comments: [] }];
+  const threads = [{ id: 't1', side: 'RIGHT' as const, line: 3, isResolved: false, isOutdated: false, canResolve: true, comments: [] }];
   assert.equal(isSameFileContent(file({}), file({ threads })), true);
 });
 
