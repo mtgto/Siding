@@ -19,6 +19,11 @@ private actor FakeDataSource: ReviewDataSource {
     var holdCompare = false
     private var compareWaiters: [CheckedContinuation<Void, Never>] = []
     var lastReviewedResult: Result<String?, any Error> = .success(nil)
+    /// true の間 detail / reviewThreads は呼ばれた時点の値を持ったまま releaseFetches まで待つ (古い応答が遅れて着く状況)
+    private var holdFetches = false
+    private var fetchWaiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var detailCalls = 0
+    private(set) var threadsCalls = 0
 
     init(detail: Result<PRDetail, any Error> = .success(FakeDataSource.sampleDetail)) {
         detailResult = detail
@@ -37,11 +42,26 @@ private actor FakeDataSource: ReviewDataSource {
         cancelledContentPaths = cancelled
     }
 
-    func detail(_ ref: PRRef) async throws -> PRDetail { try detailResult.get() }
+    func detail(_ ref: PRRef) async throws -> PRDetail {
+        detailCalls += 1
+        let result = detailResult
+        if holdFetches { await withCheckedContinuation { fetchWaiters.append($0) } }
+        return try result.get()
+    }
     func mergeBase(_ ref: PRRef, base: String, head: String) async throws -> String { "mergeBase" }
     func files(_ ref: PRRef) async throws -> [FileChange] { files }
     func conversation(_ ref: PRRef) async throws -> [ConversationItem] { conversationItems }
-    func reviewThreads(_ ref: PRRef) async throws -> [ReviewThread] { threads }
+    func reviewThreads(_ ref: PRRef) async throws -> [ReviewThread] {
+        threadsCalls += 1
+        let snapshot = threads
+        if holdFetches { await withCheckedContinuation { fetchWaiters.append($0) } }
+        return snapshot
+    }
+    func setHoldFetches(_ hold: Bool) { holdFetches = hold }
+    func releaseFetches() {
+        fetchWaiters.forEach { $0.resume() }
+        fetchWaiters = []
+    }
     func compareFiles(_ ref: PRRef, base: String, head: String) async throws -> [FileChange] {
         compareCalls.append((base, head))
         if holdCompare { await withCheckedContinuation { compareWaiters.append($0) } }
@@ -393,6 +413,69 @@ struct ReviewSessionTests {
         #expect(session.remoteHeadSHA == "head2")
         #expect(session.hasNewCommits)
         #expect(session.detail?.headSHA == "head")
+    }
+
+    private func thread(_ id: String) -> ReviewThread {
+        ReviewThread(id: id, path: "a.rb", line: 1, originalLine: 1, diffSide: .right, isResolved: false, isOutdated: false,
+                     comments: [ReviewComment(id: "c-\(id)", authorLogin: nil, bodyHTML: "", createdAt: .now,
+                                              url: URL(string: "https://github.com")!, isPending: false)])
+    }
+
+    @Test func olderRefreshThreadsLandingAfterNewerIsDiscarded() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb")], threads: [thread("t0")])
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        await source.configure(files: [change("a.rb")], threads: [thread("old")])
+        await source.setHoldFetches(true)
+        let stale = Task { await session.refreshThreads() }
+        while await source.threadsCalls < 2 { await Task.yield() }
+        await source.setHoldFetches(false)
+        await source.configure(files: [change("a.rb")], threads: [thread("new")])
+        #expect(await session.refreshThreads() != nil)
+        await source.releaseFetches()
+        #expect(await stale.value == nil)
+        #expect(session.threads.map(\.id) == ["new"])
+    }
+
+    @Test func olderUpdateCheckLandingAfterNewerRefreshIsDiscarded() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb")], threads: [thread("t0")])
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        await source.configure(files: [change("a.rb")], threads: [thread("old")])
+        await source.setHoldFetches(true)
+        let stale = Task { await session.checkForUpdates() }
+        while await source.detailCalls < 2 { await Task.yield() }
+        await source.releaseFetches()
+        while await source.threadsCalls < 2 { await Task.yield() }
+        await source.setHoldFetches(false)
+        await source.configure(files: [change("a.rb")], threads: [thread("new")])
+        #expect(await session.refreshThreads() != nil)
+        await source.releaseFetches()
+        #expect(await stale.value == nil)
+        #expect(session.threads.map(\.id) == ["new"])
+    }
+
+    @Test func updateCheckInFlightDuringReloadDoesNotOverwriteIt() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb")], threads: [thread("t0")])
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        await source.setDetail(detail(headSHA: "staleHead"))
+        await source.setHoldFetches(true)
+        let stale = Task { await session.checkForUpdates() }
+        while await source.detailCalls < 2 { await Task.yield() }
+        await source.setHoldFetches(false)
+        await source.setDetail(detail(headSHA: "head2"))
+        await source.configure(files: [change("a.rb")], threads: [thread("reloaded")])
+        await session.load()
+        // 古い確認がこのあと取りに行くスレッドも、読み込みより前に始まった取得なので捨てる
+        await source.configure(files: [change("a.rb")], threads: [thread("stale")])
+        await source.releaseFetches()
+        #expect(await stale.value == nil)
+        #expect(session.remoteHeadSHA == "head2")
+        #expect(session.threads.map(\.id) == ["reloaded"])
     }
 
     private func waitForCompareCall(_ source: FakeDataSource, count: Int) async {

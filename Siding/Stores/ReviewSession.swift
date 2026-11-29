@@ -61,6 +61,11 @@ final class ReviewSession {
     private(set) var remoteHeadSHA: String?
     /// setRange / load のたびに進める。await の間に別の切り替えや再読み込みがあったら古い結果を捨てるため
     private var rangeGeneration = 0
+    /// スレッド・head を取りに行くたび (load / refreshThreads / checkForUpdates) に進める。
+    /// 応答の着く順は送った順と限らないので、より新しい取得が反映済みなら古い応答は捨てる
+    private var fetchGeneration = 0
+    private var appliedThreadsGeneration = 0
+    private var appliedHeadGeneration = 0
     private var sinceLastReviewFiles: [FileChange] = []
     /// キーは "commit...head"。head が変わるまで (load し直すまで) 同じ結果を使う
     private var compareCache: [String: [FileChange]] = [:]
@@ -106,6 +111,10 @@ final class ReviewSession {
         compareCache = [:]
         remoteHeadSHA = nil
         rangeGeneration += 1
+        // 読み込み前に始まった取得の応答は、読み込んだ内容を上書きしないように捨てる
+        fetchGeneration += 1
+        appliedThreadsGeneration = fetchGeneration
+        appliedHeadGeneration = fetchGeneration
         guard let dataSource = makeDataSource() else {
             state = .failed("GitHub のトークンが未設定です。設定 (⌘,) で入力してから再読み込みしてください。")
             return
@@ -197,28 +206,47 @@ final class ReviewSession {
     }
 
     /// PR の head が進んでいないか見る。表示中の差分は入れ替えない (読んでいる最中に変わらないように)。
-    /// 失敗したら状態はそのまま
-    func checkForUpdates() async {
-        guard state == .loaded, let dataSource = dataSource ?? makeDataSource() else { return }
+    /// スレッドも取り直し、反映したらその取得を始めた時刻を返す (失敗したか、より新しい取得に追い越されたら nil)
+    @discardableResult
+    func checkForUpdates() async -> Date? {
+        guard state == .loaded, let dataSource = dataSource ?? makeDataSource() else { return nil }
+        let startedAt = Date.now
+        fetchGeneration += 1
+        let generation = fetchGeneration
         do {
-            remoteHeadSHA = try await dataSource.detail(ref).headSHA
+            let headSHA = try await dataSource.detail(ref).headSHA
+            if generation > appliedHeadGeneration {
+                remoteHeadSHA = headSHA
+                appliedHeadGeneration = generation
+            }
         } catch {
             Log.store.error("update check failed ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
         }
-        await refreshThreads()
+        return await fetchThreads(dataSource, generation: generation, startedAt: startedAt)
     }
 
     /// スレッドとファイルごとのコメント数だけ取り直す (pending review に積んだ・外した・送信したあと)。
-    /// 失敗したら前の値のままにして false を返す (古いスレッドで reconcile しないように。次の「再読み込み」で取り直せる)
+    /// 反映したらその取得を始めた時刻を返す。失敗したか、より新しい取得に追い越されたら前の値のままにして nil を返す
+    /// (古いスレッドで reconcile しないように。次の「再読み込み」で取り直せる)
     @discardableResult
-    func refreshThreads() async -> Bool {
-        guard state == .loaded, let dataSource = dataSource ?? makeDataSource() else { return false }
+    func refreshThreads() async -> Date? {
+        guard state == .loaded, let dataSource = dataSource ?? makeDataSource() else { return nil }
+        let startedAt = Date.now
+        fetchGeneration += 1
+        return await fetchThreads(dataSource, generation: fetchGeneration, startedAt: startedAt)
+    }
+
+    private func fetchThreads(_ dataSource: any ReviewDataSource, generation: Int, startedAt: Date) async -> Date? {
+        guard generation > appliedThreadsGeneration else { return nil }
         do {
-            setThreads(try await dataSource.reviewThreads(ref))
-            return true
+            let threads = try await dataSource.reviewThreads(ref)
+            guard generation > appliedThreadsGeneration else { return nil }
+            setThreads(threads)
+            appliedThreadsGeneration = generation
+            return startedAt
         } catch {
             Log.store.error("review threads refresh failed ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
-            return false
+            return nil
         }
     }
 

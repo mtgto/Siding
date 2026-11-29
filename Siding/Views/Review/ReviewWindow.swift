@@ -390,16 +390,12 @@ struct ReviewWindow: View {
 
     /// PR が更新されたとき: head が進んだかを見て (差分は入れ替えない)、スレッドと送信済みの指摘の状況を取り直す
     private func checkForUpdates(_ session: ReviewSession) async {
-        let startedAt = Date.now
-        let before = session.threads
-        await session.checkForUpdates()
-        // スレッドの取り直しに失敗したら古いスナップショットのままなので、前の時刻で reconcile する
-        // (その後に積んだ決定を「GitHub にない」と誤って消さないように)
-        if session.threads != before { threadsFetchedAt = startedAt }
-        guard let findingList, let threadsFetchedAt else { return }
-        findingList.reconcile(threads: session.threads, fetchedAt: threadsFetchedAt)
+        // 反映された取得の時刻でだけ reconcile する (失敗や追い越された古い応答で、積んだ決定を消さないように)
+        guard let fetchedAt = await session.checkForUpdates() else { return }
+        threadsFetchedAt = fetchedAt
+        findingList?.reconcile(threads: session.threads, fetchedAt: fetchedAt)
         await show(session.selection, in: session)
-        await updateChangedPaths(findingList, session: session)
+        if let findingList { await updateChangedPaths(findingList, session: session) }
     }
 
     /// 送信済みの指摘のスレッドの最初のコメントのコミットごとに、head までに変わったファイルを求める (「コード変更あり」の判定)
@@ -469,10 +465,9 @@ struct ReviewWindow: View {
     /// pending review に積んだ・外したあと: スレッドを取り直して決定を合わせ、表示中のファイルを描き直す
     /// (自分の pending のコメントが差分に「未送信」で出る)
     private func refreshAfterWrite(_ session: ReviewSession) async {
-        let startedAt = Date.now
-        guard await session.refreshThreads() else { return }
-        threadsFetchedAt = startedAt
-        findingList?.reconcile(threads: session.threads, fetchedAt: startedAt)
+        guard let fetchedAt = await session.refreshThreads() else { return }
+        threadsFetchedAt = fetchedAt
+        findingList?.reconcile(threads: session.threads, fetchedAt: fetchedAt)
         await show(session.selection, in: session)
         if let findingList { await updateChangedPaths(findingList, session: session) }
     }
