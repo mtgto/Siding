@@ -27,6 +27,10 @@ nonisolated protocol PendingReviewAPI: Sendable {
     /// 積んだコメントの node ID を返す (`ReviewComment.id` と同じ種類)
     func addThread(reviewID: String, comment: NewReviewComment) async throws -> String
     func deleteComment(id: String) async throws
+    /// 既存のスレッドへの返信を pending review に積む。積んだコメントの node ID を返す
+    func addReply(reviewID: String, threadID: String, body: String) async throws -> String
+    /// resolve / unresolve は pending review と関係なく即時に反映される
+    func setResolved(threadID: String, resolved: Bool) async throws
     func submit(_ state: PendingReviewState, event: ReviewEvent, body: String) async throws
 }
 
@@ -55,6 +59,19 @@ nonisolated extension ReviewClient: PendingReviewAPI {
         let data = try await graphQL(GraphQLRequest(query: Self.deleteCommentDocument, variables: DeleteCommentVariables(id: id)),
                                      operation: "deletePullRequestReviewComment")
         try Self.checked("deletePullRequestReviewComment") { try Self.parseMutation(data) }
+    }
+
+    func addReply(reviewID: String, threadID: String, body: String) async throws -> String {
+        let variables = ReplyVariables(pullRequestReviewId: reviewID, pullRequestReviewThreadId: threadID, body: body)
+        let data = try await graphQL(GraphQLRequest(query: Self.addReplyDocument, variables: variables), operation: "addPullRequestReviewThreadReply")
+        return try Self.checked("addPullRequestReviewThreadReply") { try Self.parseAddedReplyID(data) }
+    }
+
+    func setResolved(threadID: String, resolved: Bool) async throws {
+        let operation = resolved ? "resolveReviewThread" : "unresolveReviewThread"
+        let document = resolved ? Self.resolveThreadDocument : Self.unresolveThreadDocument
+        let data = try await graphQL(GraphQLRequest(query: document, variables: ThreadIDVariables(threadId: threadID)), operation: operation)
+        try Self.checked(operation) { try Self.parseMutation(data) }
     }
 
     func submit(_ state: PendingReviewState, event: ReviewEvent, body: String) async throws {
@@ -119,6 +136,12 @@ nonisolated extension ReviewClient: PendingReviewAPI {
         return id
     }
 
+    static func parseAddedReplyID(_ data: Data) throws -> String {
+        let response = try decodeResponse(AddReplyData.self, data)
+        guard let id = response.addPullRequestReviewThreadReply?.comment?.id else { throw GitHubError.invalidResponse }
+        return id
+    }
+
     /// 応答の中身は使わず、`errors` だけ確かめる
     static func parseMutation(_ data: Data) throws {
         _ = try decodeResponse(EmptyData.self, data)
@@ -175,6 +198,27 @@ nonisolated extension ReviewClient: PendingReviewAPI {
     }
     """
 
+    private static let addReplyDocument = """
+    mutation($pullRequestReviewId: ID!, $pullRequestReviewThreadId: ID!, $body: String!) {
+      addPullRequestReviewThreadReply(input: {pullRequestReviewId: $pullRequestReviewId,
+                                              pullRequestReviewThreadId: $pullRequestReviewThreadId, body: $body}) {
+        comment { id }
+      }
+    }
+    """
+
+    private static let resolveThreadDocument = """
+    mutation($threadId: ID!) {
+      resolveReviewThread(input: {threadId: $threadId}) { thread { id } }
+    }
+    """
+
+    private static let unresolveThreadDocument = """
+    mutation($threadId: ID!) {
+      unresolveReviewThread(input: {threadId: $threadId}) { thread { id } }
+    }
+    """
+
     private static let submitReviewDocument = """
     mutation($pullRequestReviewId: ID!, $event: PullRequestReviewEvent!, $body: String) {
       submitPullRequestReview(input: {pullRequestReviewId: $pullRequestReviewId, event: $event, body: $body}) {
@@ -214,6 +258,14 @@ private nonisolated struct CreateReviewVariables: Encodable, Sendable {
     let event: String?
     let body: String?
 }
+
+private nonisolated struct ReplyVariables: Encodable, Sendable {
+    let pullRequestReviewId: String
+    let pullRequestReviewThreadId: String
+    let body: String
+}
+
+private nonisolated struct ThreadIDVariables: Encodable, Sendable { let threadId: String }
 
 private nonisolated struct DeleteCommentVariables: Encodable, Sendable { let id: String }
 
@@ -264,6 +316,14 @@ private nonisolated struct AddThreadData: Decodable, Sendable {
     struct Comments: Decodable, Sendable { let nodes: [Comment] }
     struct Comment: Decodable, Sendable { let id: String }
     let addPullRequestReviewThread: Payload?
+}
+
+private nonisolated struct AddReplyData: Decodable, Sendable {
+    struct Payload: Decodable, Sendable {
+        struct Comment: Decodable, Sendable { let id: String }
+        let comment: Comment?
+    }
+    let addPullRequestReviewThreadReply: Payload?
 }
 
 nonisolated enum PendingReviewClientError: LocalizedError, Equatable, Sendable {

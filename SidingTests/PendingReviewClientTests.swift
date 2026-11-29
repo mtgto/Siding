@@ -79,6 +79,22 @@ struct PendingReviewClientTests {
         #expect(singleJSON["startSide"] == nil)
     }
 
+    @Test func parsesAddedReplyID() throws {
+        let json = #"{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"C_9"}}}}"#
+        #expect(try ReviewClient.parseAddedReplyID(Data(json.utf8)) == "C_9")
+    }
+
+    @Test func nullReplyCommentIsInvalidResponse() {
+        let json = #"{"data":{"addPullRequestReviewThreadReply":{"comment":null}}}"#
+        do {
+            _ = try ReviewClient.parseAddedReplyID(Data(json.utf8))
+            Issue.record("エラーにならなかった")
+        } catch GitHubError.invalidResponse {
+        } catch {
+            Issue.record("想定外のエラー: \(error)")
+        }
+    }
+
     private func json(_ value: some Encodable) throws -> [String: Any] {
         try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any])
     }

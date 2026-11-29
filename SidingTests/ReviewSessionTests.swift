@@ -36,6 +36,8 @@ private actor FakeDataSource: ReviewDataSource {
     func files(_ ref: PRRef) async throws -> [FileChange] { files }
     func conversation(_ ref: PRRef) async throws -> [ConversationItem] { conversationItems }
     func reviewThreads(_ ref: PRRef) async throws -> [ReviewThread] { threads }
+    func compareFiles(_ ref: PRRef, base: String, head: String) async throws -> [FileChange] { [] }
+    func lastReviewedCommit(_ ref: PRRef) async throws -> String? { nil }
     func content(_ ref: PRRef, path: String, commit: String) async throws -> FileContent {
         contentCalls.append((path, commit))
         if failingContentPaths.contains(path) { throw GitHubError.http(status: 500) }

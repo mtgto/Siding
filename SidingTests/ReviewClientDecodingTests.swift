@@ -95,9 +95,9 @@ struct ReviewClientDecodingTests {
           "pageInfo":{"hasNextPage":true,"endCursor":"Y3Vyc29y"},
           "nodes":[
             {"id":"T1","path":"a.rb","line":null,"originalLine":10,"diffSide":"RIGHT","isResolved":false,"isOutdated":true,
-             "comments":{"nodes":[{"id":"C1","author":{"login":"alice"},"bodyHTML":"<p>old</p>","createdAt":"2026-11-01T00:00:00Z","url":"https://github.com/o/r/pull/1#discussion_r1","state":"SUBMITTED"}]}},
+             "comments":{"nodes":[{"id":"C1","author":{"login":"alice"},"body":"old","viewerDidAuthor":false,"originalCommit":null,"bodyHTML":"<p>old</p>","createdAt":"2026-11-01T00:00:00Z","url":"https://github.com/o/r/pull/1#discussion_r1","state":"SUBMITTED"}]}},
             {"id":"T2","path":"b.rb","line":5,"originalLine":5,"diffSide":"LEFT","isResolved":true,"isOutdated":false,
-             "comments":{"nodes":[{"id":"C2","author":null,"bodyHTML":"<p>mine</p>","createdAt":"2026-11-02T00:00:00Z","url":"https://github.com/o/r/pull/1#discussion_r2","state":"PENDING"}]}}
+             "comments":{"nodes":[{"id":"C2","author":null,"body":"mine","viewerDidAuthor":true,"originalCommit":null,"bodyHTML":"<p>mine</p>","createdAt":"2026-11-02T00:00:00Z","url":"https://github.com/o/r/pull/1#discussion_r2","state":"PENDING"}]}}
           ]}}}}}
         """#
         let result = try ReviewClient.parseReviewThreads(Data(json.utf8))
@@ -148,5 +148,64 @@ struct ReviewClientDecodingTests {
         #expect(ReviewClient.fileContent(data: Data(), status: 404) == .notFound)
         #expect(ReviewClient.fileContent(data: Data(#"{"errors":[{"code":"too_large"}]}"#.utf8), status: 403) == .tooLarge)
         #expect(ReviewClient.fileContent(data: Data(count: 1_048_577), status: 200) == .tooLarge)
+    }
+
+    @Test func parsesReviewThreadCommentBodyAuthorshipAndOriginalCommit() throws {
+        let json = #"""
+        {"data":{"repository":{"pullRequest":{"reviewThreads":{
+          "pageInfo":{"hasNextPage":false,"endCursor":null},
+          "nodes":[
+            {"id":"T1","path":"a.rb","line":null,"originalLine":10,"diffSide":"RIGHT","isResolved":false,"isOutdated":true,
+             "comments":{"nodes":[
+               {"id":"C1","author":{"login":"alice"},"body":"**old**","viewerDidAuthor":true,"originalCommit":{"oid":"abc123"},"bodyHTML":"<p>old</p>","createdAt":"2026-11-01T00:00:00Z","url":"https://github.com/o/r/pull/1#discussion_r1","state":"SUBMITTED"},
+               {"id":"C2","author":{"login":"bob"},"body":"reply","viewerDidAuthor":false,"originalCommit":null,"bodyHTML":"<p>reply</p>","createdAt":"2026-11-02T00:00:00Z","url":"https://github.com/o/r/pull/1#discussion_r2","state":"SUBMITTED"}
+             ]}}
+          ]}}}}}
+        """#
+        let comments = try ReviewClient.parseReviewThreads(Data(json.utf8)).threads[0].comments
+        #expect(comments[0].body == "**old**")
+        #expect(comments[0].isMine)
+        #expect(comments[0].originalCommit == "abc123")
+        #expect(comments[1].body == "reply")
+        #expect(comments[1].isMine == false)
+        #expect(comments[1].originalCommit == nil)
+    }
+
+    @Test func parsesCompareFiles() throws {
+        let json = #"""
+        {"merge_base_commit":{"sha":"mb"},"files":[
+          {"filename":"b/new.rb","previous_filename":"a/old.rb","status":"renamed","additions":1,"deletions":0,"patch":"@@ -1 +1 @@"},
+          {"filename":"img.png","status":"added","additions":0,"deletions":0}
+        ]}
+        """#
+        let files = try ReviewClient.parseCompareFiles(Data(json.utf8))
+        #expect(files[0] == FileChange(path: "b/new.rb", previousPath: "a/old.rb", status: .renamed, additions: 1, deletions: 0, hasPatch: true))
+        #expect(files[1].hasPatch == false)
+    }
+
+    @Test func lastReviewedCommitIsViewersLatestReview() throws {
+        let json = #"""
+        {"data":{"repository":{"pullRequest":{"reviews":{"nodes":[
+          {"viewerDidAuthor":true,"commit":{"oid":"first"}},
+          {"viewerDidAuthor":false,"commit":{"oid":"others"}},
+          {"viewerDidAuthor":true,"commit":{"oid":"second"}}
+        ]}}}}}
+        """#
+        #expect(try ReviewClient.parseLastReviewedCommit(Data(json.utf8)) == "second")
+    }
+
+    @Test func lastReviewedCommitIsNilWithoutOwnReview() throws {
+        let json = #"""
+        {"data":{"repository":{"pullRequest":{"reviews":{"nodes":[
+          {"viewerDidAuthor":false,"commit":{"oid":"others"}},
+          {"viewerDidAuthor":true,"commit":null}
+        ]}}}}}
+        """#
+        #expect(try ReviewClient.parseLastReviewedCommit(Data(json.utf8)) == nil)
+    }
+
+    @Test func lastReviewedCommitThrowsGraphQLErrors() {
+        let json = #"{"data":null,"errors":[{"message":"boom"}]}"#
+        #expect(throws: GitHubError.self) { try ReviewClient.parseLastReviewedCommit(Data(json.utf8)) }
     }
 }

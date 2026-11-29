@@ -58,6 +58,10 @@ final class FakePendingReviewAPI: PendingReviewAPI {
         received.withLock { $0.append(.delete(id: id)) }
     }
 
+    func addReply(reviewID: String, threadID: String, body: String) async throws -> String { "C-reply" }
+
+    func setResolved(threadID: String, resolved: Bool) async throws {}
+
     func submit(_ state: PendingReviewState, event: ReviewEvent, body: String) async throws {
         guard holdSubmit else {
             received.withLock { $0.append(.submit(state, event: event, body: body)) }

@@ -85,6 +85,12 @@ nonisolated struct ReviewComment: Identifiable, Sendable, Equatable {
     let url: URL
     /// 自分の pending review の (未送信の) コメント
     let isPending: Bool
+    /// Markdown の原文。指摘リストに出す
+    var body: String = ""
+    /// 自分が書いたコメント (`viewerDidAuthor`)
+    var isMine: Bool = false
+    /// コメントを書いた時点のコミット
+    var originalCommit: String? = nil
 }
 
 nonisolated struct ReviewThread: Identifiable, Sendable, Equatable {

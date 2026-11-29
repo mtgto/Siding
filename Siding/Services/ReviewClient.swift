@@ -22,6 +22,18 @@ nonisolated struct ReviewClient: Sendable {
         return try Self.parseMergeBase(data)
     }
 
+    func compareFiles(_ ref: PRRef, base: String, head: String) async throws -> [FileChange] {
+        let data = try await get("/repos/\(ref.repository)/compare/\(base)...\(head)")
+        return try Self.parseCompareFiles(data)
+    }
+
+    /// 自分が最後に送信したレビューのコミット。レビューがなければ nil
+    func lastReviewedCommit(_ ref: PRRef) async throws -> String? {
+        let variables = LastReviewVariables(owner: ref.owner, name: ref.name, number: ref.number)
+        let data = try await graphQL(LastReviewRequest(query: Self.lastReviewDocument, variables: variables), operation: "lastReviewedCommit")
+        return try Self.parseLastReviewedCommit(data)
+    }
+
     func files(_ ref: PRRef) async throws -> [FileChange] {
         var result: [FileChange] = []
         for page in 1...Self.maxFilePages {
@@ -120,11 +132,22 @@ nonisolated struct ReviewClient: Sendable {
     }
 
     static func parseFiles(_ data: Data) throws -> [FileChange] {
-        try GitHubAPI.decoder().decode([RawFile].self, from: data).map { raw in
-            FileChange(path: raw.filename, previousPath: raw.previousFilename,
-                       status: FileChangeStatus(rawValue: raw.status) ?? .changed,
-                       additions: raw.additions, deletions: raw.deletions, hasPatch: raw.patch != nil)
+        try GitHubAPI.decoder().decode([RawFile].self, from: data).map(\.fileChange)
+    }
+
+    /// compare の `files` は 300 件まで。それ以上は切り捨てられる
+    static func parseCompareFiles(_ data: Data) throws -> [FileChange] {
+        try GitHubAPI.decoder().decode(RawCompareFiles.self, from: data).files.map(\.fileChange)
+    }
+
+    /// reviews は古い順。自分のレビューのうち最後のものの commit を返す
+    static func parseLastReviewedCommit(_ data: Data) throws -> String? {
+        let response = try GitHubAPI.decoder().decode(LastReviewResponse.self, from: data)
+        if let errors = response.errors, !errors.isEmpty {
+            throw GitHubError.graphQL(messages: errors.map(\.message))
         }
+        guard let nodes = response.data?.repository?.pullRequest?.reviews.nodes else { throw GitHubError.invalidResponse }
+        return nodes.last { $0.viewerDidAuthor && $0.commit != nil }?.commit?.oid
     }
 
     static func parseIssueComments(_ data: Data) throws -> [ConversationItem] {
@@ -160,7 +183,9 @@ nonisolated struct ReviewClient: Sendable {
                          isOutdated: node.isOutdated,
                          comments: node.comments.nodes.map { comment in
                              ReviewComment(id: comment.id, authorLogin: comment.author?.login, bodyHTML: comment.bodyHTML,
-                                           createdAt: comment.createdAt, url: comment.url, isPending: comment.state == "PENDING")
+                                           createdAt: comment.createdAt, url: comment.url, isPending: comment.state == "PENDING",
+                                           body: comment.body, isMine: comment.viewerDidAuthor,
+                                           originalCommit: comment.originalCommit?.oid)
                          })
         }
         return (threads, connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : nil)
@@ -180,6 +205,18 @@ nonisolated struct ReviewClient: Sendable {
         }
     }
 
+    private static let lastReviewDocument = """
+    query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+            nodes { viewerDidAuthor commit { oid } }
+          }
+        }
+      }
+    }
+    """
+
     private static let reviewThreadsDocument = """
     query($owner: String!, $name: String!, $number: Int!, $after: String) {
       repository(owner: $owner, name: $name) {
@@ -189,7 +226,7 @@ nonisolated struct ReviewClient: Sendable {
             nodes {
               id path line originalLine diffSide isResolved isOutdated
               comments(first: 100) {
-                nodes { id author { login } bodyHTML createdAt url state }
+                nodes { id author { login } body bodyHTML viewerDidAuthor originalCommit { oid } createdAt url state }
               }
             }
           }
@@ -240,6 +277,50 @@ private nonisolated struct RawFile: Decodable, Sendable {
         case filename, status, additions, deletions, patch
         case previousFilename = "previous_filename"
     }
+
+    var fileChange: FileChange {
+        FileChange(path: filename, previousPath: previousFilename,
+                   status: FileChangeStatus(rawValue: status) ?? .changed,
+                   additions: additions, deletions: deletions, hasPatch: patch != nil)
+    }
+}
+
+private nonisolated struct RawCompareFiles: Decodable, Sendable {
+    /// 差分のない compare では files が省略される
+    let files: [RawFile]
+
+    init(from decoder: any Decoder) throws {
+        files = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([RawFile].self, forKey: .files) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey { case files }
+}
+
+private nonisolated struct LastReviewVariables: Encodable, Sendable {
+    let owner: String
+    let name: String
+    let number: Int
+}
+
+private nonisolated struct LastReviewRequest: Encodable, Sendable {
+    let query: String
+    let variables: LastReviewVariables
+}
+
+private nonisolated struct LastReviewResponse: Decodable, Sendable {
+    struct DataField: Decodable, Sendable { let repository: Repository? }
+    struct Repository: Decodable, Sendable { let pullRequest: PullRequestField? }
+    struct PullRequestField: Decodable, Sendable { let reviews: Reviews }
+    struct Reviews: Decodable, Sendable { let nodes: [Node] }
+    struct Node: Decodable, Sendable {
+        struct Commit: Decodable, Sendable { let oid: String }
+        let viewerDidAuthor: Bool
+        let commit: Commit?
+    }
+    struct GraphQLErrorItem: Decodable, Sendable { let message: String }
+
+    let data: DataField?
+    let errors: [GraphQLErrorItem]?
 }
 
 private nonisolated struct RawIssueComment: Decodable, Sendable {
@@ -309,7 +390,11 @@ private nonisolated struct ReviewThreadsResponse: Decodable, Sendable {
     struct Comment: Decodable, Sendable {
         let id: String
         let author: RawUser?
+        struct Commit: Decodable, Sendable { let oid: String }
+        let body: String
         let bodyHTML: String
+        let viewerDidAuthor: Bool
+        let originalCommit: Commit?
         let createdAt: Date
         let url: URL
         let state: String

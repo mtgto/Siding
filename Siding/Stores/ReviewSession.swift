@@ -10,6 +10,8 @@ nonisolated protocol ReviewDataSource: Sendable {
     func conversation(_ ref: PRRef) async throws -> [ConversationItem]
     func reviewThreads(_ ref: PRRef) async throws -> [ReviewThread]
     func content(_ ref: PRRef, path: String, commit: String) async throws -> FileContent
+    func compareFiles(_ ref: PRRef, base: String, head: String) async throws -> [FileChange]
+    func lastReviewedCommit(_ ref: PRRef) async throws -> String?
 }
 
 extension ReviewClient: ReviewDataSource {}
