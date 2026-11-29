@@ -342,7 +342,7 @@ struct ReviewWindow: View {
         await session.load()
         // 動いているセッションはそのままにして、次の再接続で新しい head に worktree を進める
         if let detail = session.detail { claude?.update(detail: detail) }
-        quickOpenIndex = FuzzyIndex([QuickOpenView.overviewCandidate] + session.files.map(\.path))
+        quickOpenIndex = FuzzyIndex([QuickOpenView.overviewCandidate] + session.displayedFiles.map(\.path))
         if session.state == .loaded {
             threadsFetchedAt = startedAt
             findingList?.reconcile(threads: session.threads, fetchedAt: startedAt)

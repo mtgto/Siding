@@ -16,6 +16,14 @@ nonisolated protocol ReviewDataSource: Sendable {
 
 extension ReviewClient: ReviewDataSource {}
 
+/// 差分に出す範囲
+nonisolated enum DiffRange: Hashable, Sendable {
+    /// PR 全体 (merge base から head)
+    case all
+    /// 前回レビューしたコミットから head
+    case sinceLastReview
+}
+
 /// レビューウィンドウでいま見ているもの
 nonisolated enum ReviewItem: Hashable, Sendable {
     case overview
@@ -42,7 +50,18 @@ final class ReviewSession {
     private(set) var state: LoadState = .loading
     private(set) var detail: PRDetail?
     private(set) var files: [FileChange] = []
+    /// 表示中の範囲のファイルのツリー
     private(set) var tree: [FileTreeNode] = []
+    /// 自分が最後にレビューしたコミット。head と同じ・見つからない・取得に失敗したら nil
+    private(set) var lastReviewedCommit: String?
+    private(set) var range: DiffRange = .all
+    /// 「前回から」に切り替えられなかった理由
+    private(set) var rangeError: String?
+    /// 最後に GitHub から取った head。detail (読み込み済みの head) と違えば新しいコミットがある
+    private(set) var remoteHeadSHA: String?
+    private var sinceLastReviewFiles: [FileChange] = []
+    /// キーは "commit...head"。head が変わるまで (load し直すまで) 同じ結果を使う
+    private var compareCache: [String: [FileChange]] = [:]
     private(set) var conversation: [ConversationItem] = []
     private(set) var threads: [ReviewThread] = []
     /// ファイルごとのインラインコメント数 (返信と自分の未送信のコメントを含む)。ツリーに表示する
@@ -70,8 +89,20 @@ final class ReviewSession {
         self.init(ref: ref) { dataSource }
     }
 
+    /// 表示中の範囲のファイル。`files` は常に PR 全体
+    var displayedFiles: [FileChange] {
+        range == .sinceLastReview ? sinceLastReviewFiles : files
+    }
+
+    var hasNewCommits: Bool { remoteHeadSHA != nil && remoteHeadSHA != detail?.headSHA }
+
     func load() async {
         state = .loading
+        range = .all
+        rangeError = nil
+        sinceLastReviewFiles = []
+        compareCache = [:]
+        remoteHeadSHA = nil
         guard let dataSource = makeDataSource() else {
             state = .failed("GitHub のトークンが未設定です。設定 (⌘,) で入力してから再読み込みしてください。")
             return
@@ -83,18 +114,91 @@ final class ReviewSession {
             async let files = dataSource.files(ref)
             async let conversation = dataSource.conversation(ref)
             async let threads = dataSource.reviewThreads(ref)
+            async let lastReviewed = Self.fetchLastReviewedCommit(dataSource, ref: ref)
             let loadedFiles = try await files
             self.baseCommit = try await mergeBase
             self.conversation = try await conversation
             setThreads(try await threads)
             self.files = loadedFiles
             self.tree = FileTreeNode.build(loadedFiles)
+            let lastReviewedCommit = await lastReviewed
+            self.lastReviewedCommit = lastReviewedCommit == detail.headSHA ? nil : lastReviewedCommit
             self.detail = detail
+            self.remoteHeadSHA = detail.headSHA
             state = .loaded
         } catch {
             Log.store.error("review load failed ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
             state = .failed(Self.message(for: error))
         }
+    }
+
+    /// 失敗しても読み込みは失敗にしない (「前回から」が選べないだけ)
+    private static func fetchLastReviewedCommit(_ dataSource: any ReviewDataSource, ref: PRRef) async -> String? {
+        do {
+            return try await dataSource.lastReviewedCommit(ref)
+        } catch {
+            Log.store.error("last reviewed commit failed ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    func setRange(_ newRange: DiffRange) async {
+        rangeError = nil
+        switch newRange {
+        case .all:
+            range = .all
+            tree = FileTreeNode.build(files)
+        case .sinceLastReview:
+            guard state == .loaded, let lastReviewedCommit, let detail else {
+                range = .all
+                return
+            }
+            do {
+                let changed = try await compare(since: lastReviewedCommit, head: detail.headSHA)
+                sinceLastReviewFiles = changed
+                range = .sinceLastReview
+                tree = FileTreeNode.build(changed)
+            } catch {
+                Log.store.error("range compare failed ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+                range = .all
+                tree = FileTreeNode.build(files)
+                rangeError = "前回レビューしたコミットとの差分を取得できませんでした: \(Self.message(for: error))"
+            }
+        }
+    }
+
+    /// compare `commit...head` に変更があるパス (リネーム元も含む)。取得できなければ nil
+    func changedPaths(since commit: String) async -> Set<String>? {
+        guard let detail else { return nil }
+        if commit == detail.headSHA { return [] }
+        do {
+            let changed = try await compare(since: commit, head: detail.headSHA)
+            return Set(changed.flatMap { [$0.path, $0.previousPath].compactMap { $0 } })
+        } catch {
+            Log.store.error("changed paths failed ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    private func compare(since commit: String, head: String) async throws -> [FileChange] {
+        let key = "\(commit)...\(head)"
+        if let cached = compareCache[key] { return cached }
+        guard let dataSource = dataSource ?? makeDataSource() else { throw GitHubError.unauthorized }
+        let changed = try await dataSource.compareFiles(ref, base: commit, head: head)
+        compareCache[key] = changed
+        return changed
+    }
+
+    /// PR の head が進んでいないか見る。表示中の差分は入れ替えない (読んでいる最中に変わらないように)。
+    /// 失敗したら状態はそのまま
+    func checkForUpdates() async {
+        guard state == .loaded, let dataSource = dataSource ?? makeDataSource() else { return }
+        do {
+            remoteHeadSHA = try await dataSource.detail(ref).headSHA
+        } catch {
+            Log.store.error("update check failed ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+        }
+        await refreshThreads()
     }
 
     /// スレッドとファイルごとのコメント数だけ取り直す (pending review に積んだ・外した・送信したあと)。
@@ -120,7 +224,8 @@ final class ReviewSession {
 
     /// 読み込みがキャンセルされた (別のファイルに切り替えた) ときは nil。呼び出し側は何も表示しない
     func content(for path: String) async -> FileDisplay? {
-        guard let detail, let baseCommit, let change = files.first(where: { $0.path == path }) else {
+        let rangeBase = range == .sinceLastReview ? lastReviewedCommit : baseCommit
+        guard let detail, let rangeBase, let change = displayedFiles.first(where: { $0.path == path }) else {
             return .unavailable("ファイルが見つかりません")
         }
         if !change.hasPatch && change.additions + change.deletions > Self.maxLinesWithoutPatch {
@@ -128,7 +233,7 @@ final class ReviewSession {
         }
         do {
             async let base: FileContent? = change.status == .added
-                ? nil : cachedContent(path: change.previousPath ?? change.path, commit: baseCommit)
+                ? nil : cachedContent(path: change.previousPath ?? change.path, commit: rangeBase)
             async let head: FileContent? = change.status == .removed
                 ? nil : cachedContent(path: change.path, commit: detail.headSHA)
             let (baseContent, headContent) = try await (base, head)

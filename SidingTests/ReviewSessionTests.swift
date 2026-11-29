@@ -13,6 +13,9 @@ private actor FakeDataSource: ReviewDataSource {
     var failingContentPaths: Set<String> = []
     var cancelledContentPaths: Set<String> = []
     private(set) var contentCalls: [(path: String, commit: String)] = []
+    var compareResult: Result<[FileChange], any Error> = .success([])
+    private(set) var compareCalls: [(base: String, head: String)] = []
+    var lastReviewedResult: Result<String?, any Error> = .success(nil)
 
     init(detail: Result<PRDetail, any Error> = .success(FakeDataSource.sampleDetail)) {
         detailResult = detail
@@ -36,8 +39,14 @@ private actor FakeDataSource: ReviewDataSource {
     func files(_ ref: PRRef) async throws -> [FileChange] { files }
     func conversation(_ ref: PRRef) async throws -> [ConversationItem] { conversationItems }
     func reviewThreads(_ ref: PRRef) async throws -> [ReviewThread] { threads }
-    func compareFiles(_ ref: PRRef, base: String, head: String) async throws -> [FileChange] { [] }
-    func lastReviewedCommit(_ ref: PRRef) async throws -> String? { nil }
+    func compareFiles(_ ref: PRRef, base: String, head: String) async throws -> [FileChange] {
+        compareCalls.append((base, head))
+        return try compareResult.get()
+    }
+    func lastReviewedCommit(_ ref: PRRef) async throws -> String? { try lastReviewedResult.get() }
+    func setCompare(_ result: Result<[FileChange], any Error>) { compareResult = result }
+    func setLastReviewed(_ result: Result<String?, any Error>) { lastReviewedResult = result }
+    func setDetail(_ detail: PRDetail) { detailResult = .success(detail) }
     func content(_ ref: PRRef, path: String, commit: String) async throws -> FileContent {
         contentCalls.append((path, commit))
         if failingContentPaths.contains(path) { throw GitHubError.http(status: 500) }
@@ -267,5 +276,112 @@ struct ReviewSessionTests {
         #expect(session.commentCounts == ["a.rb": 1, "b.rb": 2])
         #expect(session.state == .loaded)
         #expect(session.selection == .file("a.rb"))
+    }
+
+    private func detail(headSHA: String) -> PRDetail {
+        let d = FakeDataSource.sampleDetail
+        return PRDetail(title: d.title, bodyHTML: d.bodyHTML, authorLogin: d.authorLogin, htmlURL: d.htmlURL,
+                        baseRef: d.baseRef, headRef: d.headRef, baseSHA: d.baseSHA, headSHA: headSHA, isDraft: d.isDraft)
+    }
+
+    @Test func loadsLastReviewedCommit() async {
+        let source = FakeDataSource()
+        await source.setLastReviewed(.success("old1"))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(session.lastReviewedCommit == "old1")
+    }
+
+    @Test func lastReviewedCommitEqualToHeadIsNil() async {
+        let source = FakeDataSource()
+        await source.setLastReviewed(.success("head"))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(session.lastReviewedCommit == nil)
+    }
+
+    @Test func lastReviewedCommitFailureDoesNotFailLoad() async {
+        let source = FakeDataSource()
+        await source.setLastReviewed(.failure(GitHubError.http(status: 500)))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(session.state == .loaded)
+        #expect(session.lastReviewedCommit == nil)
+    }
+
+    @Test func sinceLastReviewShowsCompareFilesAndUsesOldBase() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb"), change("b.rb")],
+                               contents: ["old1:a.rb": .text("prev"), "head:a.rb": .text("new"), "mergeBase:a.rb": .text("orig")])
+        await source.setLastReviewed(.success("old1"))
+        await source.setCompare(.success([change("a.rb")]))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        await session.setRange(.sinceLastReview)
+        await session.setRange(.sinceLastReview)
+        #expect(session.range == .sinceLastReview)
+        #expect(session.displayedFiles.map(\.path) == ["a.rb"])
+        #expect(session.files.map(\.path) == ["a.rb", "b.rb"])
+        #expect(session.tree.first?.name == "a.rb")
+        #expect(await source.compareCalls.count == 1)
+        guard case .diff(let payload) = await session.content(for: "a.rb") else {
+            Issue.record("expected diff")
+            return
+        }
+        #expect(payload.baseContent == "prev")
+        #expect(payload.headContent == "new")
+        #expect(await source.contentCalls.map(\.commit).sorted() == ["head", "old1"])
+    }
+
+    @Test func sinceLastReviewFallsBackWhenCompareFails() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb")])
+        await source.setLastReviewed(.success("old1"))
+        await source.setCompare(.failure(GitHubError.http(status: 404)))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        await session.setRange(.sinceLastReview)
+        #expect(session.range == .all)
+        #expect(session.rangeError?.hasPrefix("前回レビューしたコミットとの差分を取得できませんでした: ") == true)
+        #expect(session.displayedFiles.map(\.path) == ["a.rb"])
+    }
+
+    @Test func reloadResetsRangeToAll() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb")])
+        await source.setLastReviewed(.success("old1"))
+        await source.setCompare(.success([change("a.rb")]))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        await session.setRange(.sinceLastReview)
+        #expect(session.range == .sinceLastReview)
+        await session.load()
+        #expect(session.range == .all)
+        #expect(session.rangeError == nil)
+    }
+
+    @Test func changedPathsIncludePreviousPath() async {
+        let source = FakeDataSource()
+        await source.setCompare(.success([change("new.rb", previousPath: "old.rb", status: .renamed), change("b.rb")]))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(await session.changedPaths(since: "x1") == ["new.rb", "old.rb", "b.rb"])
+        _ = await session.changedPaths(since: "x1")
+        #expect(await source.compareCalls.count == 1)
+        #expect(await session.changedPaths(since: "head") == [])
+        await source.setCompare(.failure(GitHubError.http(status: 404)))
+        #expect(await session.changedPaths(since: "x2") == nil)
+    }
+
+    @Test func checkForUpdatesDetectsNewHead() async {
+        let source = FakeDataSource()
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(session.hasNewCommits == false)
+        await source.setDetail(detail(headSHA: "head2"))
+        await session.checkForUpdates()
+        #expect(session.remoteHeadSHA == "head2")
+        #expect(session.hasNewCommits)
+        #expect(session.detail?.headSHA == "head")
     }
 }
