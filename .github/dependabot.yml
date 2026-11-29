@@ -10,7 +10,6 @@ updates:
       github-actions:
         patterns:
           - "*"
-  # 差分ビュー (DiffView) の npm の依存。pnpm-lock.yaml も同じ PR で更新される
   - package-ecosystem: npm
     directory: /DiffView
     schedule:

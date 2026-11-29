@@ -3,7 +3,6 @@ import { defineConfig } from 'vite-plus';
 // アプリのリソースはフラットにコピーされるので、index.html と JS / CSS だけの平らな構成で出力する。
 // Shiki の言語の動的 import とハイライト用のワーカーも 1 つの JS に埋め込む。
 export default defineConfig({
-  // 既存のコードの書き方 (シングルクォート、長めの行) に合わせる
   fmt: { singleQuote: true, printWidth: 140 },
   test: { include: ['src/**/*.test.ts'] },
   lint: {
