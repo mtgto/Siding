@@ -46,7 +46,7 @@ struct ClaudeLauncherTests {
         #expect(prompt.contains("fix/n-plus-1"))
         #expect(prompt.contains("GitHub へのコメント投稿"))
         #expect(prompt.contains("gh pr comment"))
-        for key in ["\"id\"", "\"severity\"", "\"path\"", "\"line\"", "\"side\"", "\"title\"", "\"body\"", "\"suggestion\"", "\"verified\"", "\"source\""] {
+        for key in ["\"fix_status\"", "\"id\"", "\"severity\"", "\"path\"", "\"line\"", "\"side\"", "\"title\"", "\"body\"", "\"suggestion\"", "\"verified\"", "\"source\""] {
             #expect(prompt.contains(key), "schema key \(key)")
         }
     }
@@ -92,6 +92,9 @@ struct ClaudeLauncherTests {
         #expect(prompt.contains("git status"))
         #expect(prompt.contains("元に戻して"))
         #expect(prompt.contains("コミットと push はしない"))
+        #expect(prompt.contains("fix_status を trying"))
+        #expect(prompt.contains("verified に"))
+        #expect(prompt.contains("failed"))
         #expect(ClaudeLauncher.tryFixPrompt(finding: finding(line: nil)).contains("(app/models/user.rb N+1 クエリ)"))
     }
 

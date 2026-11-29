@@ -87,7 +87,7 @@ struct FindingsListView: View {
         let isStale = isStale(finding)
         let isBusy = list.busyIDs.contains(finding.id)
         return HStack(alignment: .top) {
-            FindingSummary(finding: finding, isStale: isStale)
+            FindingSummary(finding: finding, isStale: isStale, fixProgress: list.fixProgress(of: finding.id))
             Spacer(minLength: 4)
             if isBusy {
                 ProgressView().controlSize(.small)
@@ -146,6 +146,7 @@ struct FindingsListView: View {
     private func requestClaude(_ prompt: String, id: String?, kind: String) {
         guard let claude, claude.state == .running else { return }
         Task { await claude.submit(prompt) }
+        if kind == "try-fix", let id { list.requestFix(id) }
         ReviewLog.shared.append(.claudeRequested(id: id, kind: kind), ref: list.ref, location: list.location)
     }
 
@@ -180,6 +181,7 @@ struct FindingsPlaceholder: View {
 private struct FindingSummary: View {
     let finding: Finding
     let isStale: Bool
+    let fixProgress: FindingList.FixProgress
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -193,12 +195,29 @@ private struct FindingSummary: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.head)
-            if finding.suggestion != nil || finding.verified != nil || isStale {
+            if finding.suggestion != nil || finding.verified != nil || isStale || fixProgress != .none {
                 HStack(spacing: 4) {
+                    switch fixProgress {
+                    case .requested(let since):
+                        ProgressView().controlSize(.mini)
+                        Text("修正案を依頼済み (\(since, style: .relative)前)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    case .trying(let since):
+                        ProgressView().controlSize(.mini)
+                        Text("修正案を試し中 (\(since, style: .relative)前から)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    case .failed:
+                        Badge(text: "修正案を試せなかった", color: .red)
+                            .help(finding.verified ?? "")
+                    case .none, .verified:
+                        EmptyView()
+                    }
                     if finding.suggestion != nil {
                         Badge(text: "修正案あり", color: .blue)
                     }
-                    if let verified = finding.verified {
+                    if let verified = finding.verified, fixProgress != .failed {
                         Badge(text: "verified", color: .green)
                             .help(verified)
                     }

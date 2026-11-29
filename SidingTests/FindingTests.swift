@@ -29,6 +29,20 @@ struct FindingTests {
         ])
     }
 
+    @Test func parsesFixStatusAndIgnoresUnknownValue() throws {
+        let result = try parse("""
+        {"findings": [
+          {"id": "f1", "severity": "must", "path": "a", "line": 1, "title": "T", "body": "B", "fix_status": "trying"},
+          {"id": "f2", "severity": "must", "path": "a", "line": 1, "title": "T", "body": "B", "fix_status": "failed"},
+          {"id": "f3", "severity": "must", "path": "a", "line": 1, "title": "T", "body": "B", "fix_status": "done?"},
+          {"id": "f4", "severity": "must", "path": "a", "line": 1, "title": "T", "body": "B"}
+        ]}
+        """)
+        // 進み具合の書き間違いで指摘ごと捨てない
+        #expect(result.problems.isEmpty)
+        #expect(result.findings.map(\.fixStatus) == [.trying, .failed, nil, nil])
+    }
+
     @Test func appliesDefaultsForSideAndSource() throws {
         let result = try parse("""
         {"findings": [{"id": "f1", "severity": "nits", "path": "a", "line": 1, "title": "T", "body": "B"}]}

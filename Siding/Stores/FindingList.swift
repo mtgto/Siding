@@ -29,6 +29,17 @@ final class FindingList {
         case unreachable(String)
     }
 
+    /// 修正案を試させた指摘の進み具合
+    enum FixProgress: Equatable {
+        case none
+        /// Siding から依頼したが、Claude がまだ指摘ファイルを更新していない
+        case requested(since: Date)
+        /// Claude が試している (`since` は Siding が気づいた時刻)
+        case trying(since: Date)
+        case verified
+        case failed
+    }
+
     let ref: PRRef
     let location: UUID
     /// 最後に読めた指摘
@@ -55,6 +66,10 @@ final class FindingList {
     private var pendingBrokenReason: String?
     /// このウィンドウで一度でも指摘を読めたか (前回との比較はウィンドウの中だけ)
     private var hasReadFindings = false
+    /// 修正案を依頼した時刻と、そのときの指摘。指摘ファイルでその指摘が変わるまで「依頼済み」とする
+    private var fixRequests: [String: (at: Date, snapshot: Finding?)] = [:]
+    /// fix_status が trying になったのに気づいた時刻
+    private var tryingSince: [String: Date] = [:]
 
     init(
         ref: PRRef, location: UUID, source: any FindingsSource, makeAPI: @escaping () -> (any PendingReviewAPI)?,
@@ -136,9 +151,40 @@ final class FindingList {
 
         logChanges(from: findings, to: result.findings)
         findings = result.findings
+        updateFixProgress()
         hasReadFindings = true
         contentProblem = result.problems.isEmpty ? nil : .invalidEntries(result.problems)
         problem = contentProblem
+    }
+
+    // MARK: - Fix progress
+
+    /// 「Claude に修正案を試させる」を送ったときに呼ぶ
+    func requestFix(_ id: String) {
+        fixRequests[id] = (now(), findings.first { $0.id == id })
+    }
+
+    func fixProgress(of id: String) -> FixProgress {
+        if let request = fixRequests[id] { return .requested(since: request.at) }
+        switch findings.first(where: { $0.id == id })?.fixStatus {
+        case .trying: return .trying(since: tryingSince[id] ?? now())
+        case .verified: return .verified
+        case .failed: return .failed
+        case nil: return .none
+        }
+    }
+
+    private func updateFixProgress() {
+        var trying: [String: Date] = [:]
+        for finding in findings {
+            if let request = fixRequests[finding.id], request.snapshot != finding {
+                fixRequests[finding.id] = nil
+            }
+            if finding.fixStatus == .trying {
+                trying[finding.id] = tryingSince[finding.id] ?? now()
+            }
+        }
+        tryingSince = trying
     }
 
     private func logChanges(from previous: [Finding], to current: [Finding]) {

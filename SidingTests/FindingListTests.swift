@@ -83,20 +83,21 @@ struct FindingListTests {
     private var recordURL: URL { dir.appending(path: "record.json") }
     private var log: ReviewLog { ReviewLog(url: dir.appending(path: "review-log.jsonl")) }
 
-    private func list(api: FakePendingReviewAPI? = nil) -> FindingList {
+    private func list(api: FakePendingReviewAPI? = nil, now: @escaping () -> Date = { Date(timeIntervalSince1970: 0) }) -> FindingList {
         FindingList(
             ref: ref, location: location, source: EmptyFindingsSource(), makeAPI: { api },
-            recordURL: recordURL, log: log, now: { Date(timeIntervalSince1970: 0) })
+            recordURL: recordURL, log: log, now: now)
     }
 
     private func entry(
         _ id: String, severity: String = "must", path: String = "a.swift", line: Int? = 10,
-        commit: String? = nil, body: String = "本文", suggestion: String? = nil
+        commit: String? = nil, body: String = "本文", suggestion: String? = nil, fixStatus: String? = nil
     ) -> [String: Any] {
         var dict: [String: Any] = ["id": id, "severity": severity, "path": path, "title": "T-\(id)", "body": body]
         if let line { dict["line"] = line }
         if let commit { dict["commit"] = commit }
         if let suggestion { dict["suggestion"] = suggestion }
+        if let fixStatus { dict["fix_status"] = fixStatus }
         return dict
     }
 
@@ -218,6 +219,47 @@ struct FindingListTests {
         let updated = try! #require(logRows("finding_updated").first)
         #expect((updated["after"] as? [String: Any])?["suggestion"] as? String == "fixed()")
         #expect(logRows("finding_removed").first?["id"] as? String == "f2")
+    }
+
+    // MARK: - Fix progress
+
+    @Test func fixProgressFollowsRequestAndFile() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var clock = Date(timeIntervalSince1970: 100)
+        let list = list(now: { clock })
+        list.ingest(file([entry("f1"), entry("f2")]))
+        #expect(list.fixProgress(of: "f1") == .none)
+
+        // 依頼した直後は、Claude が書く前でも依頼済み
+        list.requestFix("f1")
+        #expect(list.fixProgress(of: "f1") == .requested(since: Date(timeIntervalSince1970: 100)))
+        #expect(list.fixProgress(of: "f2") == .none)
+
+        // Claude が trying を書いたら、気づいた時刻から試し中
+        clock = Date(timeIntervalSince1970: 130)
+        list.ingest(file([entry("f1", fixStatus: "trying"), entry("f2")]))
+        #expect(list.fixProgress(of: "f1") == .trying(since: Date(timeIntervalSince1970: 130)))
+        clock = Date(timeIntervalSince1970: 160)
+        list.ingest(file([entry("f1", body: "本文 2", fixStatus: "trying"), entry("f2")]))
+        #expect(list.fixProgress(of: "f1") == .trying(since: Date(timeIntervalSince1970: 130)))
+
+        list.ingest(file([entry("f1", suggestion: "fixed()", fixStatus: "verified"), entry("f2")]))
+        #expect(list.fixProgress(of: "f1") == .verified)
+        list.ingest(file([entry("f1", fixStatus: "failed"), entry("f2")]))
+        #expect(list.fixProgress(of: "f1") == .failed)
+    }
+
+    @Test func retryAfterVerifiedShowsRequestedUntilFileChanges() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        let verified = file([entry("f1", suggestion: "fixed()", fixStatus: "verified")])
+        list.ingest(verified)
+        list.requestFix("f1")
+        // 指摘ファイルが変わるまでは、前回の verified ではなく依頼済みを出す
+        list.ingest(verified)
+        #expect(list.fixProgress(of: "f1") == .requested(since: Date(timeIntervalSince1970: 0)))
+        list.ingest(file([entry("f1", suggestion: "fixed2()", fixStatus: "verified")]))
+        #expect(list.fixProgress(of: "f1") == .verified)
     }
 
     // MARK: - Queue

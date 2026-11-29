@@ -11,6 +11,11 @@ nonisolated struct Finding: Codable, Hashable, Sendable, Identifiable {
         }
     }
 
+    /// 修正案を試した進み具合。Claude が書く
+    enum FixStatus: String, Codable, Sendable {
+        case trying, verified, failed
+    }
+
     enum Source: String, Codable, Sendable {
         case myReview = "my-review"
         case user
@@ -29,9 +34,11 @@ nonisolated struct Finding: Codable, Hashable, Sendable, Identifiable {
     let suggestion: String?
     let verified: String?
     let source: Source
+    var fixStatus: FixStatus? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, severity, path, line, startLine = "start_line", side, commit, title, body, suggestion, verified, source
+        case fixStatus = "fix_status"
     }
 }
 
@@ -125,7 +132,9 @@ nonisolated enum FindingsFile {
         return .success(Finding(
             id: id, severity: severity, path: path, line: line, startLine: startLine, side: side,
             commit: dict["commit"] as? String, title: title, body: body,
-            suggestion: dict["suggestion"] as? String, verified: dict["verified"] as? String, source: source))
+            suggestion: dict["suggestion"] as? String, verified: dict["verified"] as? String, source: source,
+            // 書き間違いで指摘ごと捨てないように、知らない値は無視する
+            fixStatus: (dict["fix_status"] as? String).flatMap(Finding.FixStatus.init(rawValue:))))
     }
 
     private static func integer(_ value: Any) -> Int? {

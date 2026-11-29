@@ -39,7 +39,8 @@ nonisolated enum ClaudeLauncher {
               "title": "一行の要約",
               "body": "何が問題か、なぜ気になるか",
               "suggestion": "置き換えるコード (任意。GitHub の suggestion ブロックになる)",
-              "verified": "修正案をテストで確認したなら、そのコマンドと結果 (任意)",
+              "verified": "修正案をテストで確かめたなら、そのコマンドと結果。試せなかったときはその理由 (任意)",
+              "fix_status": "修正案を試している間は trying、テストが通ったら verified、試せなかったら failed (任意。修正案を試すときだけ書く)",
               "source": "my-review | user (利用者に頼まれて追加した指摘は user)"
             }
           ]
@@ -65,7 +66,7 @@ nonisolated enum ClaudeLauncher {
     /// 指摘の修正案を worktree で試してもらう依頼 (1 行)
     static func tryFixPrompt(finding: Finding) -> String {
         let location = finding.line.map { "\(finding.path):\($0)" } ?? finding.path
-        return oneLine("指摘ファイルの指摘 \(finding.id) (\(location) \(finding.title)) の修正案を試して。始める前に `git status` で worktree に変更がないことを確かめ、変更があれば何もせずに知らせて。修正案を worktree で実装して関連するテストを実行し、通ったら指摘ファイルのその指摘の suggestion (line の範囲を置き換えるコード) と verified (実行したコマンドと結果) を更新して。最後に、結果にかかわらず自分が加えた変更をすべて元に戻して、`git status` を試す前と同じにして。コミットと push はしない")
+        return oneLine("指摘ファイルの指摘 \(finding.id) (\(location) \(finding.title)) の修正案を試して。まず指摘ファイルのその指摘の fix_status を trying にして。次に `git status` で worktree に変更がないことを確かめ、変更があればコードには触れずに fix_status を failed、verified に理由を書いて知らせて。修正案を worktree で実装して関連するテストを実行し、通ったらその指摘の suggestion (line の範囲を置き換えるコード) と verified (実行したコマンドと結果) を更新して fix_status を verified にして。通らなければ fix_status を failed にして、verified に実行したコマンドと結果を書いて。最後に、結果にかかわらず自分が加えた変更をすべて元に戻して、`git status` を試す前と同じにして。コミットと push はしない")
     }
 
     /// 古いコミットに対する指摘がまだ当てはまるか確かめてもらう依頼 (1 行)
