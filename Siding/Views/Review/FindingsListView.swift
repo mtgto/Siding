@@ -19,13 +19,10 @@ struct FindingsListView: View {
     @State private var dismissTarget: Finding?
     @State private var errorMessage: String?
 
-    private var listSelection: Binding<String?> {
-        Binding {
-            selection
-        } set: { id in
-            selection = id
-            if let id, let finding = finding(for: id) { open(finding) }
-        }
+    /// 行をクリックして選ぶ。List の選択は使わない (選択の背景がアクセントカラーで塗られ、詳細が読みにくいため)
+    private func select(_ id: String) {
+        selection = id
+        if let finding = finding(for: id) { open(finding) }
     }
 
     var body: some View {
@@ -37,12 +34,12 @@ struct FindingsListView: View {
                 Divider()
             }
             ScrollViewReader { proxy in
-                List(selection: listSelection) {
+                List {
                     Section("未決 (\(list.undecided.count))") {
                         ForEach(list.undecided) { finding in
                             undecidedRow(finding)
+                                .modifier(SelectableRow(isSelected: selection == finding.id) { select(finding.id) })
                                 .id(finding.id)
-                                .tag(finding.id)
                         }
                     }
                     Section("指摘する (\(list.queued.count))") {
@@ -92,18 +89,10 @@ struct FindingsListView: View {
             if isSelected {
                 FindingDetails(finding: finding, fixProgress: progress)
                 if !isBusy {
-                    HStack {
-                        Button("指摘する…") { queueTarget = finding }
-                            .disabled(isStale)
-                            .help(isStale ? FindingListError.staleCommit.localizedDescription : "本文を確かめて pending review に積む")
-                        Menu {
-                            actions(for: finding, isStale: isStale)
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
+                    // 幅が足りなければ縦に並べる
+                    ViewThatFits(in: .horizontal) {
+                        HStack { actions(for: finding, isStale: isStale) }
+                        VStack(alignment: .leading) { actions(for: finding, isStale: isStale) }
                     }
                     .controlSize(.small)
                 }
@@ -120,8 +109,8 @@ struct FindingsListView: View {
             decision: decision, isBusy: list.busyIDs.contains(decision.finding.id),
             isExpanded: selection == decision.finding.id
         ) { undo(decision) }
+            .modifier(SelectableRow(isSelected: selection == decision.finding.id) { select(decision.finding.id) })
             .id(decision.finding.id)
-            .tag(decision.finding.id)
     }
 
     @ViewBuilder
@@ -130,7 +119,6 @@ struct FindingsListView: View {
             .disabled(isStale)
             .help(isStale ? FindingListError.staleCommit.localizedDescription : "")
         Button("見送り…") { dismissTarget = finding }
-        Divider()
         Button("Claude に修正案を試させる") {
             requestClaude(ClaudeLauncher.tryFixPrompt(finding: finding), id: finding.id, kind: "try-fix")
         }
@@ -241,6 +229,24 @@ private struct FindingSummary: View {
                 }
             }
         }
+    }
+}
+
+/// クリックで選べる行。選んでいる行は灰色の背景にする
+private struct SelectableRow: ViewModifier {
+    let isSelected: Bool
+    let select: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: select)
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
+                    .padding(.horizontal, 4)
+            )
     }
 }
 
