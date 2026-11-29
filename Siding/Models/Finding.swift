@@ -53,6 +53,8 @@ nonisolated struct FindingsParseResult: Equatable, Sendable {
     let findings: [Finding]
     /// 除いた指摘の理由 (利用者に見せる)
     let problems: [String]
+    /// 総評。ない・壊れているときは nil
+    let summary: ReviewSummary?
 }
 
 nonisolated enum FindingsFileError: Error, Equatable {
@@ -94,7 +96,34 @@ nonisolated enum FindingsFile {
                 }
             }
         }
-        return FindingsParseResult(findings: findings, problems: problems)
+
+        var summary: ReviewSummary?
+        if let raw = object["summary"], !(raw is NSNull) {
+            switch validateSummary(raw) {
+            case .success(let value): summary = value
+            case .failure(let reason): problems.append("総評: \(reason.message)")
+            }
+        }
+        return FindingsParseResult(findings: findings, problems: problems, summary: summary)
+    }
+
+    private static func validateSummary(_ raw: Any) -> Result<ReviewSummary, Reason> {
+        func fail(_ message: String) -> Result<ReviewSummary, Reason> { .failure(Reason(message: message)) }
+
+        guard let dict = raw as? [String: Any] else { return fail("オブジェクトではありません") }
+        guard let verdict = (dict["verdict"] as? String).flatMap(ReviewSummary.Verdict.init(rawValue:)) else {
+            return fail("verdict が merge / fix_first / discuss ではありません")
+        }
+        guard let reason = dict["reason"] as? String, !reason.isEmpty else { return fail("reason がありません") }
+        guard let commit = dict["commit"] as? String, !commit.isEmpty else { return fail("commit がありません") }
+        var checks: [String] = []
+        if let rawChecks = dict["checks"], !(rawChecks is NSNull) {
+            guard let values = rawChecks as? [Any], let strings = values as? [String] else {
+                return fail("checks が文字列の配列ではありません")
+            }
+            checks = strings
+        }
+        return .success(ReviewSummary(verdict: verdict, reason: reason, checks: checks, commit: commit))
     }
 
     private struct Reason: Error { let message: String }

@@ -178,7 +178,7 @@ final class FindingList {
                 return
             }
         } else {
-            result = FindingsParseResult(findings: [], problems: [])
+            result = FindingsParseResult(findings: [], problems: [], summary: nil)
         }
 
         logChanges(from: findings, to: result.findings)

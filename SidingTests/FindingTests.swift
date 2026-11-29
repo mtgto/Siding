@@ -151,4 +151,41 @@ struct FindingTests {
         let body = FindingComment.body(for: finding(suggestion: "```\ncode\n```"))
         #expect(body.contains("````suggestion\n```\ncode\n```\n````"))
     }
+
+    @Test func parsesSummary() throws {
+        let result = try parse("""
+        {"summary": {"verdict": "fix_first", "reason": "f1 を直せばよい", "checks": ["動作確認"], "commit": "abc1234"},
+         "findings": []}
+        """)
+        #expect(result.problems.isEmpty)
+        #expect(result.summary == ReviewSummary(verdict: .fixFirst, reason: "f1 を直せばよい", checks: ["動作確認"], commit: "abc1234"))
+    }
+
+    @Test func summaryChecksAreOptional() throws {
+        let result = try parse(#"{"summary": {"verdict": "merge", "reason": "R", "commit": "c"}, "findings": []}"#)
+        #expect(result.summary?.checks == [])
+    }
+
+    @Test func missingSummaryIsNotAProblem() throws {
+        let result = try parse(#"{"findings": []}"#)
+        #expect(result.summary == nil)
+        #expect(result.problems.isEmpty)
+    }
+
+    @Test(arguments: [
+        #"{"verdict": "approve", "reason": "R", "commit": "c"}"#,
+        #"{"verdict": "merge", "reason": "", "commit": "c"}"#,
+        #"{"verdict": "merge", "reason": "R"}"#,
+        #"{"verdict": "merge", "reason": "R", "commit": "c", "checks": ["a", 1]}"#,
+        #""merge""#,
+    ])
+    func brokenSummaryKeepsFindings(_ summary: String) throws {
+        let result = try parse("""
+        {"summary": \(summary), "findings": [{"id": "f1", "severity": "must", "path": "a.swift", "title": "T", "body": "B"}]}
+        """)
+        #expect(result.summary == nil)
+        #expect(result.findings.map(\.id) == ["f1"])
+        #expect(result.problems.count == 1)
+        #expect(result.problems[0].hasPrefix("総評: "))
+    }
 }
