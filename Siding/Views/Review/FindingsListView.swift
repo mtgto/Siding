@@ -200,22 +200,6 @@ private struct FindingSummary: View {
                 .truncationMode(.head)
             if finding.suggestion != nil || finding.verified != nil || isStale || fixProgress != .none {
                 HStack(spacing: 4) {
-                    switch fixProgress {
-                    case .requested(let since):
-                        ProgressView().controlSize(.mini)
-                        Text("修正案を依頼済み (\(since, style: .relative)前)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    case .trying(let since):
-                        ProgressView().controlSize(.mini)
-                        Text("修正案を試し中 (\(since, style: .relative)前から)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    case .failed:
-                        Badge(text: "修正案を試せなかった", color: .red)
-                    case .none, .verified:
-                        EmptyView()
-                    }
                     if finding.suggestion != nil {
                         Badge(text: "修正案あり", color: .blue)
                     }
@@ -225,6 +209,25 @@ private struct FindingSummary: View {
                     if isStale {
                         Badge(text: "古いコミット", color: .orange)
                             .help(FindingListError.staleCommit.localizedDescription)
+                    }
+                    // 経過時間で幅が毎秒変わるので、バッジより後ろに置く
+                    switch fixProgress {
+                    case .requested(let since):
+                        ProgressView().controlSize(.mini)
+                        Text("修正案を依頼済み (\(since, style: .relative)前)")
+                            .font(.caption2.monospacedDigit())
+                            .lineLimit(1)
+                            .foregroundStyle(.secondary)
+                    case .trying(let since):
+                        ProgressView().controlSize(.mini)
+                        Text("修正案を試し中 (\(since, style: .relative)前から)")
+                            .font(.caption2.monospacedDigit())
+                            .lineLimit(1)
+                            .foregroundStyle(.secondary)
+                    case .failed:
+                        Badge(text: "修正案を試せなかった", color: .red)
+                    case .none, .verified:
+                        EmptyView()
                     }
                 }
             }

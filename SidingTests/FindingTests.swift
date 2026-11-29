@@ -43,6 +43,15 @@ struct FindingTests {
         #expect(result.findings.map(\.fixStatus) == [.trying, .failed, nil, nil])
     }
 
+    @Test func emptySuggestionAndVerifiedAreAbsent() throws {
+        let result = try parse("""
+        {"findings": [{"id": "f1", "severity": "must", "path": "a", "line": 1, "title": "T", "body": "B",
+        "suggestion": "", "verified": "  "}]}
+        """)
+        #expect(result.findings.first?.suggestion == nil)
+        #expect(result.findings.first?.verified == nil)
+    }
+
     @Test func appliesDefaultsForSideAndSource() throws {
         let result = try parse("""
         {"findings": [{"id": "f1", "severity": "nits", "path": "a", "line": 1, "title": "T", "body": "B"}]}

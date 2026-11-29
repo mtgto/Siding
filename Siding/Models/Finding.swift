@@ -132,9 +132,15 @@ nonisolated enum FindingsFile {
         return .success(Finding(
             id: id, severity: severity, path: path, line: line, startLine: startLine, side: side,
             commit: dict["commit"] as? String, title: title, body: body,
-            suggestion: dict["suggestion"] as? String, verified: dict["verified"] as? String, source: source,
+            suggestion: nonEmpty(dict["suggestion"]), verified: nonEmpty(dict["verified"]), source: source,
             // 書き間違いで指摘ごと捨てないように、知らない値は無視する
             fixStatus: (dict["fix_status"] as? String).flatMap(Finding.FixStatus.init(rawValue:))))
+    }
+
+    /// 空の文字列は書いていないのと同じに扱う (試している間に Claude が空にすることがある)
+    private static func nonEmpty(_ value: Any?) -> String? {
+        guard let text = value as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
     }
 
     private static func integer(_ value: Any) -> Int? {
