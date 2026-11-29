@@ -401,7 +401,7 @@ final class FindingList {
     /// 返信は pending review に積む (なければ head に作る。`queue` と同じ)。
     /// `draft` は返信シートの初期値にした Claude の下書きで、積めたら返信済みとして記録する
     func reply(_ id: String, body: String, headSHA: String, draft: String? = nil) async throws {
-        guard !busyIDs.contains(id) else { return }
+        guard !busyIDs.contains(id) else { throw FindingListError.busy }
         guard let decision = record.decisions[id], decision.state == .submitted else {
             throw FindingListError.findingGone
         }
@@ -420,7 +420,7 @@ final class FindingList {
 
     /// resolve は pending review と関係なく即時に反映される
     func setResolved(_ id: String, resolved: Bool) async throws {
-        guard !busyIDs.contains(id) else { return }
+        guard !busyIDs.contains(id) else { throw FindingListError.busy }
         guard let decision = record.decisions[id], decision.state == .submitted else {
             throw FindingListError.findingGone
         }
@@ -467,8 +467,6 @@ final class FindingList {
     /// それ以外 (他の人のスレッドなど) はそのまま GitHub に反映する
     func setThreadResolved(_ threadID: String, resolved: Bool) async throws {
         if let decision = submittedDecision(forThread: threadID) {
-            // setResolved は実行中なら黙って何もしないので、差分ビューから押したときは知らせる
-            guard !busyIDs.contains(decision.finding.id) else { throw FindingListError.busy }
             try await setResolved(decision.finding.id, resolved: resolved)
             return
         }

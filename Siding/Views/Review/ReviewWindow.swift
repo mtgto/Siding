@@ -264,8 +264,10 @@ struct ReviewWindow: View {
             }
         }
         .onChange(of: replyDraftThreadIDs) { _, ids in
-            // Claude が下書きを書いたら、差分ビューのボタンを「下書きで返信…」にするため描き直す
-            guard ids != shownReplyDrafts else { return }
+            // Claude が下書きを書いたら、差分ビューのボタンを「下書きで返信…」にするため描き直す。
+            // 概要などファイル以外を表示中は描き直さない (スクロールが先頭に戻るため)
+            guard ids != shownReplyDrafts, displayedPath != nil else { return }
+            shownReplyDrafts = ids
             Task { await show(session.selection, in: session) }
         }
         .onChange(of: markers) { _, markers in

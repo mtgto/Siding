@@ -20,14 +20,22 @@ final class FakePendingReviewAPI: PendingReviewAPI {
     let addThreadError: GitHubError?
     /// true なら submit は release() まで戻らない
     let holdSubmit: Bool
+    /// true なら setResolved は releaseResolve() まで戻らない
+    let holdResolve: Bool
     private let currentState: Mutex<PendingReviewState>
     private let received = Mutex<[Call]>([])
     private let submitContinuation = Mutex<CheckedContinuation<Void, Never>?>(nil)
+    private let resolveContinuation = Mutex<CheckedContinuation<Void, Never>?>(nil)
 
-    init(state: PendingReviewState, addThreadError: GitHubError? = nil, holdSubmit: Bool = false) {
+    init(state: PendingReviewState, addThreadError: GitHubError? = nil, holdSubmit: Bool = false, holdResolve: Bool = false) {
         currentState = Mutex(state)
         self.addThreadError = addThreadError
         self.holdSubmit = holdSubmit
+        self.holdResolve = holdResolve
+    }
+
+    func releaseResolve() {
+        resolveContinuation.withLock { $0.take() }?.resume()
     }
 
     func setState(_ state: PendingReviewState) {
@@ -66,7 +74,14 @@ final class FakePendingReviewAPI: PendingReviewAPI {
     }
 
     func setResolved(threadID: String, resolved: Bool) async throws {
-        received.withLock { $0.append(.resolve(threadID: threadID, resolved: resolved)) }
+        guard holdResolve else {
+            received.withLock { $0.append(.resolve(threadID: threadID, resolved: resolved)) }
+            return
+        }
+        await withCheckedContinuation { continuation in
+            resolveContinuation.withLock { $0 = continuation }
+            received.withLock { $0.append(.resolve(threadID: threadID, resolved: resolved)) }
+        }
     }
 
     func submit(_ state: PendingReviewState, event: ReviewEvent, body: String) async throws {
@@ -755,6 +770,35 @@ struct FindingListTests {
         try await list.setThreadResolved("T-other", resolved: false)
         #expect(api.calls.last == .resolve(threadID: "T-other", resolved: false))
         #expect(logRows("thread_resolved").count == 1)
+    }
+
+    @Test func replyAndResolveThrowWhileFindingIsBusy() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = FakePendingReviewAPI(
+            state: PendingReviewState(pullRequestID: "PR1", review: PendingReview(id: "R1", commitOID: "other", commentCount: 2)),
+            holdResolve: true)
+        let list = list(api: api)
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.reconcile(
+            threads: [fullThread("T1", comments: [comment("C-a.swift", mine: true)])],
+            fetchedAt: Date(timeIntervalSince1970: 0))
+        let resolving = Task { try await list.setResolved("f1", resolved: true) }
+        while !api.calls.contains(.resolve(threadID: "T1", resolved: true)) { await Task.yield() }
+        #expect(list.busyIDs == ["f1"])
+
+        // 実行中の操作と重なったら、黙って捨てずに知らせる (差分ビューからは指摘リストと違ってボタンを隠せない)
+        await #expect(throws: FindingListError.busy) {
+            try await list.reply("f1", body: "返信", headSHA: head, draft: "下書き")
+        }
+        await #expect(throws: FindingListError.busy) {
+            try await list.setThreadResolved("T1", resolved: false)
+        }
+        #expect(!api.calls.contains { if case .reply = $0 { true } else { false } })
+        #expect(list.record.decisions["f1"]?.answeredReplyDraft == nil)
+
+        api.releaseResolve()
+        try await resolving.value
+        #expect(list.busyIDs.isEmpty)
     }
 
     @Test func diffViewFindsSubmittedFindingThreadsAndDrafts() async throws {

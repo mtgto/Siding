@@ -43,6 +43,8 @@ struct DiffPayloadTests {
         #expect(marked.outdatedThreads.map(\.hasReplyDraft) == [true])
         let json = String(decoding: try JSONEncoder().encode(marked.threads[1]), as: UTF8.self)
         #expect(json.contains(#""hasReplyDraft":true"#))
+        // 下書きが消えたら印も外れる
+        #expect(marked.withReplyDrafts([]).threads.allSatisfy { !$0.hasReplyDraft })
     }
 
     @Test func encodesThreadWithoutLineAsNullAndAuthorAsNull() throws {
