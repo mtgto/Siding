@@ -21,10 +21,14 @@ export function actionButtons(finding: FindingPayload): ActionButton[] {
 /** 進み具合の表示。表示しないときは null */
 export function progressLabel(finding: FindingPayload): string | null {
   switch (finding.fixProgress) {
-    case 'requested': return '修正案を依頼済み';
-    case 'trying': return '修正案を試し中';
-    case 'failed': return '修正案を試せなかった';
-    default: return null;
+    case 'requested':
+      return '修正案を依頼済み';
+    case 'trying':
+      return '修正案を試し中';
+    case 'failed':
+      return '修正案を試せなかった';
+    default:
+      return null;
   }
 }
 
@@ -38,7 +42,11 @@ function span(className: string, text: string): HTMLSpanElement {
   return element;
 }
 
-function renderCard(finding: FindingPayload, onClick: (id: string) => void, onAction: (id: string, action: FindingAction) => void): HTMLElement {
+function renderCard(
+  finding: FindingPayload,
+  onClick: (id: string) => void,
+  onAction: (id: string, action: FindingAction) => void,
+): HTMLElement {
   const card = document.createElement('div');
   card.className = `finding ${finding.severity}`;
   card.title = '指摘の一覧で選ぶ';
@@ -73,8 +81,12 @@ function renderCard(finding: FindingPayload, onClick: (id: string) => void, onAc
     details.appendChild(pre);
   }
   if (finding.verified != null) {
-    details.appendChild(span(`finding-verified ${finding.fixProgress === 'failed' ? 'failed' : 'ok'}`,
-      `${finding.fixProgress === 'failed' ? '✕' : '✓'} ${finding.verified}`));
+    details.appendChild(
+      span(
+        `finding-verified ${finding.fixProgress === 'failed' ? 'failed' : 'ok'}`,
+        `${finding.fixProgress === 'failed' ? '✕' : '✓'} ${finding.verified}`,
+      ),
+    );
   }
   if (details.childElementCount > 0) {
     if (!expanded.has(finding.id)) details.hidden = true;
@@ -99,11 +111,14 @@ function renderCard(finding: FindingPayload, onClick: (id: string) => void, onAc
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'finding-toggle';
-    const update = () => { toggle.textContent = expanded.has(finding.id) ? '折りたたむ' : '続きを表示'; };
+    const update = () => {
+      toggle.textContent = expanded.has(finding.id) ? '折りたたむ' : '続きを表示';
+    };
     update();
     toggle.addEventListener('click', (event) => {
       event.stopPropagation();
-      if (expanded.has(finding.id)) expanded.delete(finding.id); else expanded.add(finding.id);
+      if (expanded.has(finding.id)) expanded.delete(finding.id);
+      else expanded.add(finding.id);
       body.classList.toggle('expanded', expanded.has(finding.id));
       details.hidden = !expanded.has(finding.id);
       update();

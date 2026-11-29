@@ -27,92 +27,355 @@
     --bg: #0d1117;
   }
 }
-body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; color: var(--fg); }
-a { color: var(--accent); }
-.file { margin: 0; }
-.overview { padding: 16px 24px; max-width: 960px; }
-.overview h1 { font-size: 22px; margin: 0 0 8px; }
-.overview .meta { color: var(--muted); margin-bottom: 16px; }
-.overview .conversation-item { border: 1px solid var(--border); border-radius: 6px; margin: 16px 0; }
-.overview .conversation-header { background: var(--bg-subtle); padding: 6px 12px; border-bottom: 1px solid var(--border); color: var(--muted); }
-.overview .conversation-body { padding: 8px 12px; }
-.markdown img { max-width: 100%; }
-.markdown pre { background: var(--bg-subtle); padding: 8px; overflow: auto; border-radius: 6px; }
-.markdown code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
-.threads { padding: 4px 8px; font-family: -apple-system, sans-serif; white-space: normal; }
-.thread, .outdated-threads { border: 1px solid var(--border); border-radius: 6px; margin: 4px 0; background: var(--bg-subtle); }
-.thread summary, .outdated-threads summary { cursor: pointer; padding: 4px 8px; color: var(--muted); }
-.thread.resolved summary { opacity: 0.7; }
-.comment { padding: 6px 12px; border-top: 1px solid var(--border); }
-.comment-header { color: var(--muted); font-size: 12px; }
-.badge { border-radius: 10px; padding: 0 6px; font-size: 11px; border: 1px solid currentColor; }
-.badge.pending { color: var(--pending); }
-/* 未決の指摘のカード。severity ごとに左の線とバッジの色を分ける */
-.findings { padding: 4px 8px 0; font-family: -apple-system, sans-serif; white-space: normal; }
-.finding {
-  display: block; box-sizing: border-box; width: 100%; margin: 4px 0; padding: 6px 10px; text-align: left; cursor: pointer;
-  font: inherit; color: var(--fg); background: var(--bg-subtle);
-  border: 1px solid var(--border); border-left: 4px solid var(--severity); border-radius: 6px;
+body {
+  margin: 0;
+  font:
+    14px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  color: var(--fg);
 }
-.finding-header { line-height: 1.6; }
-.finding-title { font-weight: 600; }
-.finding-body { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.finding-body.expanded { display: block; }
-.finding-details { margin-top: 6px; }
-.finding-suggestion { margin: 0 0 6px; padding: 6px 8px; border-radius: 4px; background: var(--bg); border: 1px solid var(--border);
-  font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.finding-verified { display: block; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
-.finding-verified.ok::first-letter { color: var(--ok); }
-.finding-verified.failed::first-letter { color: var(--must); }
-.finding-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.finding-actions button { font: 12px -apple-system, sans-serif; padding: 2px 10px; border-radius: 5px; cursor: pointer;
-  color: var(--fg); background: var(--bg); border: 1px solid var(--border); }
-.finding-actions button:hover:not(:disabled) { border-color: var(--accent); }
-.finding-actions button:disabled { opacity: 0.5; cursor: default; }
-.finding-actions .finding-toggle { border: none; background: none; color: var(--accent); padding: 2px 4px; }
-.finding-progress { font-size: 12px; color: var(--muted); }
-.finding-progress.failed { color: var(--must); }
-.badge.suggestion { color: var(--accent); }
-.badge.verified { color: var(--ok); }
-.badge.stale { color: var(--pending); }
-.finding:hover { border-color: var(--severity); }
-.finding.must { --severity: var(--must); }
-.finding.ask { --severity: var(--ask); }
-.finding.nits { --severity: var(--nits); }
-.badge.severity { color: var(--severity); font-weight: 600; }
-.finding-range { color: var(--muted); font-size: 12px; }
+a {
+  color: var(--accent);
+}
+.file {
+  margin: 0;
+}
+.overview {
+  padding: 16px 24px;
+  max-width: 960px;
+}
+.overview h1 {
+  font-size: 22px;
+  margin: 0 0 8px;
+}
+.overview .meta {
+  color: var(--muted);
+  margin-bottom: 16px;
+}
+.overview .conversation-item {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin: 16px 0;
+}
+.overview .conversation-header {
+  background: var(--bg-subtle);
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+}
+.overview .conversation-body {
+  padding: 8px 12px;
+}
+.markdown img {
+  max-width: 100%;
+}
+.markdown pre {
+  background: var(--bg-subtle);
+  padding: 8px;
+  overflow: auto;
+  border-radius: 6px;
+}
+.markdown code {
+  font:
+    12px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.threads {
+  padding: 4px 8px;
+  font-family: -apple-system, sans-serif;
+  white-space: normal;
+}
+.thread,
+.outdated-threads {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin: 4px 0;
+  background: var(--bg-subtle);
+}
+.thread summary,
+.outdated-threads summary {
+  cursor: pointer;
+  padding: 4px 8px;
+  color: var(--muted);
+}
+.thread.resolved summary {
+  opacity: 0.7;
+}
+.comment {
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+}
+.comment-header {
+  color: var(--muted);
+  font-size: 12px;
+}
+.badge {
+  border-radius: 10px;
+  padding: 0 6px;
+  font-size: 11px;
+  border: 1px solid currentColor;
+}
+.badge.pending {
+  color: var(--pending);
+}
+/* 未決の指摘のカード。severity ごとに左の線とバッジの色を分ける */
+.findings {
+  padding: 4px 8px 0;
+  font-family: -apple-system, sans-serif;
+  white-space: normal;
+}
+.finding {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 4px 0;
+  padding: 6px 10px;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--severity);
+  border-radius: 6px;
+}
+.finding-header {
+  line-height: 1.6;
+}
+.finding-title {
+  font-weight: 600;
+}
+.finding-body {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.finding-body.expanded {
+  display: block;
+}
+.finding-details {
+  margin-top: 6px;
+}
+.finding-suggestion {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font:
+    12px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.finding-verified {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+.finding-verified.ok::first-letter {
+  color: var(--ok);
+}
+.finding-verified.failed::first-letter {
+  color: var(--must);
+}
+.finding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.finding-actions button {
+  font:
+    12px -apple-system,
+    sans-serif;
+  padding: 2px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.finding-actions button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.finding-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.finding-actions .finding-toggle {
+  border: none;
+  background: none;
+  color: var(--accent);
+  padding: 2px 4px;
+}
+.finding-progress {
+  font-size: 12px;
+  color: var(--muted);
+}
+.finding-progress.failed {
+  color: var(--must);
+}
+.badge.suggestion {
+  color: var(--accent);
+}
+.badge.verified {
+  color: var(--ok);
+}
+.badge.stale {
+  color: var(--pending);
+}
+.finding:hover {
+  border-color: var(--severity);
+}
+.finding.must {
+  --severity: var(--must);
+}
+.finding.ask {
+  --severity: var(--ask);
+}
+.finding.nits {
+  --severity: var(--nits);
+}
+.badge.severity {
+  color: var(--severity);
+  font-weight: 600;
+}
+.finding-range {
+  color: var(--muted);
+  font-size: 12px;
+}
 
 /* PR の説明を会話のコメントと同じように枠で囲む */
-.overview .body { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; }
+.overview .body {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
 /* Markdown の表 (GitHub の body_html) */
-.markdown table { border-collapse: collapse; margin: 8px 0; }
-.markdown th, .markdown td { border: 1px solid var(--border); padding: 4px 12px; }
-.markdown th { background: var(--bg-subtle); }
-.markdown tr:nth-child(2n) td { background: var(--bg-subtle); }
+.markdown table {
+  border-collapse: collapse;
+  margin: 8px 0;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--border);
+  padding: 4px 12px;
+}
+.markdown th {
+  background: var(--bg-subtle);
+}
+.markdown tr:nth-child(2n) td {
+  background: var(--bg-subtle);
+}
 /* コードブロックの色付け。GitHub の body_html に付いている pl-* クラスに GitHub (Primer) と同じ色を当てる */
-.markdown .highlight pre { background: var(--bg-subtle); }
-.pl-c { color: #59636e; }
-.pl-c1, .pl-s .pl-v { color: #0550ae; }
-.pl-e, .pl-en { color: #6639ba; }
-.pl-smi, .pl-s .pl-s1 { color: #1f2328; }
-.pl-ent { color: #0550ae; }
-.pl-k { color: #cf222e; }
-.pl-s, .pl-pds, .pl-sr, .pl-s .pl-pse .pl-s1 { color: #0a3069; }
-.pl-v, .pl-smw { color: #953800; }
-.pl-bu, .pl-ii { color: #82071e; }
-.pl-mi1 { color: #116329; background: #dafbe1; }
-.pl-md { color: #82071e; background: #ffebe9; }
-.pl-mh, .pl-mh .pl-en, .pl-ms { color: #0550ae; font-weight: bold; }
+.markdown .highlight pre {
+  background: var(--bg-subtle);
+}
+.pl-c {
+  color: #59636e;
+}
+.pl-c1,
+.pl-s .pl-v {
+  color: #0550ae;
+}
+.pl-e,
+.pl-en {
+  color: #6639ba;
+}
+.pl-smi,
+.pl-s .pl-s1 {
+  color: #1f2328;
+}
+.pl-ent {
+  color: #0550ae;
+}
+.pl-k {
+  color: #cf222e;
+}
+.pl-s,
+.pl-pds,
+.pl-sr,
+.pl-s .pl-pse .pl-s1 {
+  color: #0a3069;
+}
+.pl-v,
+.pl-smw {
+  color: #953800;
+}
+.pl-bu,
+.pl-ii {
+  color: #82071e;
+}
+.pl-mi1 {
+  color: #116329;
+  background: #dafbe1;
+}
+.pl-md {
+  color: #82071e;
+  background: #ffebe9;
+}
+.pl-mh,
+.pl-mh .pl-en,
+.pl-ms {
+  color: #0550ae;
+  font-weight: bold;
+}
 @media (prefers-color-scheme: dark) {
-  .pl-c { color: #9198a1; }
-  .pl-c1, .pl-s .pl-v, .pl-ent { color: #79c0ff; }
-  .pl-e, .pl-en { color: #d2a8ff; }
-  .pl-smi, .pl-s .pl-s1 { color: #f0f6fc; }
-  .pl-k { color: #ff7b72; }
-  .pl-s, .pl-pds, .pl-sr, .pl-s .pl-pse .pl-s1 { color: #a5d6ff; }
-  .pl-v, .pl-smw { color: #ffa657; }
-  .pl-bu, .pl-ii { color: #f85149; }
-  .pl-mi1 { color: #aff5b4; background: #033a16; }
-  .pl-md { color: #ffdcd7; background: #67060c; }
-  .pl-mh, .pl-mh .pl-en, .pl-ms { color: #1f6feb; }
+  .pl-c {
+    color: #9198a1;
+  }
+  .pl-c1,
+  .pl-s .pl-v,
+  .pl-ent {
+    color: #79c0ff;
+  }
+  .pl-e,
+  .pl-en {
+    color: #d2a8ff;
+  }
+  .pl-smi,
+  .pl-s .pl-s1 {
+    color: #f0f6fc;
+  }
+  .pl-k {
+    color: #ff7b72;
+  }
+  .pl-s,
+  .pl-pds,
+  .pl-sr,
+  .pl-s .pl-pse .pl-s1 {
+    color: #a5d6ff;
+  }
+  .pl-v,
+  .pl-smw {
+    color: #ffa657;
+  }
+  .pl-bu,
+  .pl-ii {
+    color: #f85149;
+  }
+  .pl-mi1 {
+    color: #aff5b4;
+    background: #033a16;
+  }
+  .pl-md {
+    color: #ffdcd7;
+    background: #67060c;
+  }
+  .pl-mh,
+  .pl-mh .pl-en,
+  .pl-ms {
+    color: #1f6feb;
+  }
 }

@@ -3,8 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
-    "test": "node --test src/*.test.ts"
+    "build": "vp build",
+    "check": "vp check",
+    "test": "vp test run"
   },
   "dependencies": {
     "@pierre/diffs": "1.7.2"
@@ -12,6 +13,8 @@
   "devDependencies": {
     "@types/node": "24.19.4",
     "typescript": "7.0.2",
-    "vite": "8.4.0"
-  }
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "packageManager": "pnpm@11.0.8"
 }

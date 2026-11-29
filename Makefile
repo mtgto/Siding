@@ -33,7 +33,7 @@ DMG = $(BUILD_DIR)/Siding-$(VERSION).dmg
 release: dmg
 
 diffview:
-	cd DiffView && npm ci && npx tsc -p . && npm test && npm run build
+	cd DiffView && pnpm install --frozen-lockfile && pnpm exec vp check && pnpm exec vp test run && pnpm exec vp build
 
 archive: diffview
 	xcodebuild archive \

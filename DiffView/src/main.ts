@@ -73,11 +73,13 @@ function clear() {
 function renderLineAnnotation(threads: Annotation['threads'], findings: FindingPayload[]): HTMLElement {
   const container = document.createElement('div');
   if (findings.length > 0) {
-    container.appendChild(renderFindings(
-      findings,
-      (id) => post({ type: 'findingClicked', id }),
-      (id, action) => post({ type: 'findingAction', id, action }),
-    ));
+    container.appendChild(
+      renderFindings(
+        findings,
+        (id) => post({ type: 'findingClicked', id }),
+        (id, action) => post({ type: 'findingAction', id, action }),
+      ),
+    );
   }
   if (threads.length > 0) container.appendChild(renderThreads(threads));
   return container;
@@ -181,7 +183,12 @@ function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPa
         tryReveal();
       },
       onLineClick(props) {
-        post({ type: 'lineClicked', path: file.path, side: props.annotationSide === 'deletions' ? 'LEFT' : 'RIGHT', line: props.lineNumber });
+        post({
+          type: 'lineClicked',
+          path: file.path,
+          side: props.annotationSide === 'deletions' ? 'LEFT' : 'RIGHT',
+          line: props.lineNumber,
+        });
       },
     },
     workerManager,
