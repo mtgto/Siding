@@ -29,11 +29,13 @@ nonisolated struct ThreadPayload: Encodable, Equatable, Sendable {
     let line: Int?
     let isResolved: Bool
     let isOutdated: Bool
-    /// 解決済みにする・未解決に戻すことができる。未送信のコメントだけのスレッド (積んだばかりの指摘) はまだ GitHub で resolve できない
+    /// 解決済みにする・未解決に戻す・返信することができる。未送信のコメントだけのスレッド (積んだばかりの指摘) はまだできない
     let canResolve: Bool
+    /// Siding が送った指摘のスレッドで、Claude の返信の下書きがある (表示するときに `withReplyDrafts` で付ける)
+    var hasReplyDraft = false
     let comments: [CommentPayload]
 
-    enum CodingKeys: String, CodingKey { case id, side, line, isResolved, isOutdated, canResolve, comments }
+    enum CodingKeys: String, CodingKey { case id, side, line, isResolved, isOutdated, canResolve, hasReplyDraft, comments }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -43,6 +45,7 @@ nonisolated struct ThreadPayload: Encodable, Equatable, Sendable {
         try container.encode(isResolved, forKey: .isResolved)
         try container.encode(isOutdated, forKey: .isOutdated)
         try container.encode(canResolve, forKey: .canResolve)
+        try container.encode(hasReplyDraft, forKey: .hasReplyDraft)
         try container.encode(comments, forKey: .comments)
     }
 
@@ -89,6 +92,19 @@ nonisolated struct FilePayload: Encodable, Equatable, Sendable {
         try container.encode(headContent, forKey: .headContent)
         try container.encode(threads, forKey: .threads)
         try container.encode(outdatedThreads, forKey: .outdatedThreads)
+    }
+
+    /// `threadIDs` のスレッドに「返信の下書きあり」を付ける
+    func withReplyDrafts(_ threadIDs: Set<String>) -> FilePayload {
+        func mark(_ threads: [ThreadPayload]) -> [ThreadPayload] {
+            threads.map { thread in
+                var thread = thread
+                thread.hasReplyDraft = threadIDs.contains(thread.id)
+                return thread
+            }
+        }
+        return FilePayload(path: path, previousPath: previousPath, baseContent: baseContent, headContent: headContent,
+                           threads: mark(threads), outdatedThreads: mark(outdatedThreads))
     }
 }
 

@@ -108,13 +108,12 @@ struct DismissFindingSheet: View {
     }
 }
 
-/// 送信済みの指摘のスレッドへの返信を書いて pending review に積むシート
+/// スレッドへの返信を書いて pending review に積むシート
 struct ReplySheet: View {
-    let list: FindingList
-    let decision: FindingDecision
-    let headSHA: String
-    /// 初期値にした Claude の下書き
-    let draft: String?
+    let title: String
+    let location: String
+    /// 積む。引数は本文
+    let send: (String) async throws -> Void
     /// 積んだあとに呼ぶ。スレッドを取り直して差分を描き直す
     let afterWrite: () async -> Void
 
@@ -123,20 +122,28 @@ struct ReplySheet: View {
     @State private var isWorking = false
     @State private var errorMessage: String?
 
-    init(list: FindingList, decision: FindingDecision, draft: String?, headSHA: String, afterWrite: @escaping () async -> Void) {
-        self.list = list
-        self.decision = decision
-        self.headSHA = headSHA
+    init(title: String, location: String, initialText: String?,
+         send: @escaping (String) async throws -> Void, afterWrite: @escaping () async -> Void) {
+        self.title = title
+        self.location = location
+        self.send = send
         self.afterWrite = afterWrite
-        self.draft = draft
-        _replyBody = State(initialValue: draft ?? "")
+        _replyBody = State(initialValue: initialText ?? "")
+    }
+
+    /// 送信済みの指摘のスレッドへの返信。`draft` (Claude の下書き) を初期値にし、積めたら下書きを返信済みとして記録する
+    init(list: FindingList, decision: FindingDecision, draft: String?, headSHA: String, afterWrite: @escaping () async -> Void) {
+        let id = decision.finding.id
+        self.init(title: decision.finding.title, location: decision.finding.locationLabel, initialText: draft,
+                  send: { body in try await list.reply(id, body: body, headSHA: headSHA, draft: draft) },
+                  afterWrite: afterWrite)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(decision.finding.title)
+            Text(title)
                 .font(.headline)
-            Text(verbatim: decision.finding.locationLabel)
+            Text(verbatim: location)
                 .font(.callout.monospaced())
                 .foregroundStyle(.secondary)
             TextEditor(text: $replyBody)
@@ -168,7 +175,7 @@ struct ReplySheet: View {
         errorMessage = nil
         Task {
             do {
-                try await list.reply(decision.finding.id, body: replyBody, headSHA: headSHA, draft: draft)
+                try await send(replyBody)
                 dismiss()
                 await afterWrite()
             } catch {

@@ -757,6 +757,37 @@ struct FindingListTests {
         #expect(logRows("thread_resolved").count == 1)
     }
 
+    @Test func diffViewFindsSubmittedFindingThreadsAndDrafts() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list(api: withReview())
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.reconcile(
+            threads: [
+                fullThread("T1", comments: [comment("C-a.swift", mine: true)]),
+                fullThread("T-other", comments: [comment("C-other")]),
+            ],
+            fetchedAt: Date(timeIntervalSince1970: 0))
+        #expect(list.submittedDecision(forThread: "T1")?.finding.id == "f1")
+        #expect(list.submittedDecision(forThread: "T-other") == nil)
+        #expect(list.replyDraftThreadIDs.isEmpty)
+
+        var drafted = entry("f1", path: "a.swift")
+        drafted["reply_draft"] = "下書き"
+        list.ingest(file([drafted]))
+        #expect(list.replyDraftThreadIDs == ["T1"])
+    }
+
+    @Test func replyToOtherThreadQueuesWithoutLogging() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        api.setState(PendingReviewState(pullRequestID: "PR1", review: nil))
+        try await list.replyToThread("T-other", body: "返信", headSHA: "newhead")
+        #expect(api.calls.contains(.create(pullRequestID: "PR1", commitOID: "newhead")))
+        #expect(api.calls.last == .reply(reviewID: "R-new", threadID: "T-other", body: "返信"))
+        #expect(logRows("thread_replied").isEmpty)
+    }
+
     @Test func deletePendingReplyIgnoresOthersAndSubmittedComments() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }
         let api = withReview()

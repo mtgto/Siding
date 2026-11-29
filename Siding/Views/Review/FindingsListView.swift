@@ -503,3 +503,11 @@ extension Finding {
         return "\(path):\(line)"
     }
 }
+
+extension ReviewThread {
+    /// `path:line`。outdated で現在の行がなければ元の行、それもなければパスだけ
+    var locationLabel: String {
+        guard let line = line ?? originalLine else { return path }
+        return "\(path):\(line)"
+    }
+}

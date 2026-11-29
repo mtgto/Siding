@@ -410,14 +410,7 @@ final class FindingList {
         busyIDs.insert(id)
         defer { busyIDs.remove(id) }
 
-        let state = try await api.pendingReviewState(ref)
-        let review: PendingReview
-        if let existing = state.review {
-            review = existing
-        } else {
-            review = try await api.createPendingReview(pullRequestID: state.pullRequestID, commitOID: headSHA)
-        }
-        _ = try await api.addReply(reviewID: review.id, threadID: thread.id, body: body)
+        try await Self.addPendingReply(api: api, ref: ref, threadID: thread.id, body: body, headSHA: headSHA)
         append(.threadReplied(id: id, body: body))
         if let draft, record.decisions[id] != nil {
             record.decisions[id]?.answeredReplyDraft = draft
@@ -440,10 +433,40 @@ final class FindingList {
         append(.threadResolved(id: id, resolved: resolved))
     }
 
+    /// 返信を pending review に積む (なければ head に作る。`queue` と同じ)。指摘ではないスレッドへの返信でも使う
+    static func addPendingReply(api: any PendingReviewAPI, ref: PRRef, threadID: String, body: String, headSHA: String) async throws {
+        let state = try await api.pendingReviewState(ref)
+        let review: PendingReview
+        if let existing = state.review {
+            review = existing
+        } else {
+            review = try await api.createPendingReview(pullRequestID: state.pullRequestID, commitOID: headSHA)
+        }
+        _ = try await api.addReply(reviewID: review.id, threadID: threadID, body: body)
+    }
+
+    /// 差分ビューのスレッドが Siding の送った指摘のものなら、その決定 (返信と resolve を指摘として扱う)
+    func submittedDecision(forThread threadID: String) -> FindingDecision? {
+        submitted.first { FollowUp.thread(for: $0, in: threads)?.id == threadID }
+    }
+
+    /// Claude の返信の下書きがある送信済みの指摘のスレッド (差分ビューのボタンを「下書きで返信…」にする)
+    var replyDraftThreadIDs: Set<String> {
+        Set(submitted.compactMap { decision in
+            latestFinding(for: decision).replyDraft == nil ? nil : FollowUp.thread(for: decision, in: threads)?.id
+        })
+    }
+
+    /// 差分ビューから、指摘ではないスレッド (他の人のスレッドなど) に返信する。指摘ではないので行動ログには残さない
+    func replyToThread(_ threadID: String, body: String, headSHA: String) async throws {
+        guard let api = makeAPI() else { throw FindingListError.noToken }
+        try await Self.addPendingReply(api: api, ref: ref, threadID: threadID, body: body, headSHA: headSHA)
+    }
+
     /// 差分ビューのスレッドの解決ボタンから。送信済みの指摘のスレッドなら `setResolved(_:resolved:)` と同じく記録し、
     /// それ以外 (他の人のスレッドなど) はそのまま GitHub に反映する
     func setThreadResolved(_ threadID: String, resolved: Bool) async throws {
-        if let decision = submitted.first(where: { FollowUp.thread(for: $0, in: threads)?.id == threadID }) {
+        if let decision = submittedDecision(forThread: threadID) {
             // setResolved は実行中なら黙って何もしないので、差分ビューから押したときは知らせる
             guard !busyIDs.contains(decision.finding.id) else { throw FindingListError.busy }
             try await setResolved(decision.finding.id, resolved: resolved)

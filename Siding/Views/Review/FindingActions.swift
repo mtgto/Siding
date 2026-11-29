@@ -13,12 +13,15 @@ enum FindingSheet: Identifiable {
     case dismiss(Finding)
     /// 送信済みの指摘のスレッドへの返信。`draft` は Claude が書いた下書き (初期値にする)
     case reply(FindingDecision, draft: String?)
+    /// 差分ビューから、指摘ではないスレッド (他の人のスレッドなど) への返信
+    case threadReply(ReviewThread)
 
     var id: String {
         switch self {
         case .queue(let finding): "queue-\(finding.id)"
         case .dismiss(let finding): "dismiss-\(finding.id)"
         case .reply(let decision, _): "reply-\(decision.finding.id)"
+        case .threadReply(let thread): "thread-reply-\(thread.id)"
         }
     }
 }

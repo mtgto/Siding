@@ -43,6 +43,8 @@ struct ReviewWindow: View {
     @State private var rangeErrorMessage: String?
     /// 差分ビューのスレッドを解決済みにする・未解決に戻すのに失敗したとき
     @State private var threadResolveError: (title: String, message: String)?
+    /// 差分ビューで「下書きで返信…」にしているスレッド
+    @State private var shownReplyDrafts: Set<String> = []
 
     private var options: DiffViewOptions { DiffViewOptions(diffStyle: diffStyle, expandAll: expandAll) }
 
@@ -215,7 +217,13 @@ struct ReviewWindow: View {
         }
         .toolbar { toolbar(session) }
         .sheet(item: $findingSheet) { sheet in
-            if let findingList {
+            if case .threadReply(let thread) = sheet {
+                ReplySheet(
+                    title: "\(thread.comments.first?.authorLogin ?? "(不明)") のスレッドに返信", location: thread.locationLabel,
+                    initialText: nil,
+                    send: { body in try await replyToThread(thread.id, body: body, headSHA: session.detail?.headSHA ?? "") },
+                    afterWrite: { await refreshAfterWrite(session) })
+            } else if let findingList {
                 switch sheet {
                 case .queue(let finding):
                     QueueFindingSheet(list: findingList, finding: finding, headSHA: session.detail?.headSHA ?? "") {
@@ -227,6 +235,8 @@ struct ReviewWindow: View {
                     ReplySheet(list: findingList, decision: decision, draft: draft, headSHA: session.detail?.headSHA ?? "") {
                         await refreshAfterWrite(session)
                     }
+                case .threadReply:
+                    EmptyView()
                 }
             }
         }
@@ -236,6 +246,14 @@ struct ReviewWindow: View {
                 selectedFinding = id
                 findingActions(findingList, session: session).perform(action, on: finding)
             }
+            web.onReplyToThread = { threadID in
+                // Siding が送った指摘のスレッドなら、指摘リストの「返信…」と同じシート (下書きを初期値にする)
+                if let findingList, let decision = findingList.submittedDecision(forThread: threadID) {
+                    findingSheet = .reply(decision, draft: findingList.latestFinding(for: decision).replyDraft)
+                } else if let thread = session.threads.first(where: { $0.id == threadID }) {
+                    findingSheet = .threadReply(thread)
+                }
+            }
             web.onSetThreadResolved = { threadID, resolved in
                 Task { await setThreadResolved(threadID, resolved: resolved, in: session) }
             }
@@ -244,6 +262,11 @@ struct ReviewWindow: View {
             if let findingList {
                 SubmitReviewSheet(list: findingList, makeAPI: Self.makeAPI) { await load(session) }
             }
+        }
+        .onChange(of: replyDraftThreadIDs) { _, ids in
+            // Claude が下書きを書いたら、差分ビューのボタンを「下書きで返信…」にするため描き直す
+            guard ids != shownReplyDrafts else { return }
+            Task { await show(session.selection, in: session) }
         }
         .onChange(of: markers) { _, markers in
             guard markers != shownMarkers else { return }
@@ -408,6 +431,16 @@ struct ReviewWindow: View {
         if let findingList { await updateChangedPaths(findingList, session: session) }
     }
 
+    /// 差分ビューから、指摘ではないスレッドへの返信を pending review に積む
+    private func replyToThread(_ threadID: String, body: String, headSHA: String) async throws {
+        if let findingList {
+            try await findingList.replyToThread(threadID, body: body, headSHA: headSHA)
+        } else {
+            guard let api = Self.makeAPI() else { throw FindingListError.noToken }
+            try await FindingList.addPendingReply(api: api, ref: ref, threadID: threadID, body: body, headSHA: headSHA)
+        }
+    }
+
     /// 差分ビューのスレッドの解決ボタン。確認せずにすぐ GitHub に反映し (指摘リストのボタンと同じ)、スレッドを取り直して描き直す。
     /// 失敗しても描き直して、押せなくなったボタンを元に戻す
     private func setThreadResolved(_ threadID: String, resolved: Bool, in session: ReviewSession) async {
@@ -503,6 +536,8 @@ struct ReviewWindow: View {
     }
 
     /// 差分のマーカーにする指摘 (表示中のファイルの未決のものだけ。積んだものは pending のスレッドとして出る)
+    private var replyDraftThreadIDs: Set<String> { findingList?.replyDraftThreadIDs ?? [] }
+
     private var markers: [FindingPayload] {
         guard let displayedPath else { return [] }
         return markers(for: displayedPath)
@@ -561,7 +596,8 @@ struct ReviewWindow: View {
                 pendingReveal = nil
                 displayedPath = path
                 shownMarkers = markers(for: path)
-                web.showFile(payload, options: options, findings: shownMarkers, reveal: reveal)
+                shownReplyDrafts = replyDraftThreadIDs
+                web.showFile(payload.withReplyDrafts(shownReplyDrafts), options: options, findings: shownMarkers, reveal: reveal)
             case .unavailable(let reason):
                 fileUnavailableReason = reason
                 pendingReveal = nil

@@ -5,8 +5,17 @@ function formatDate(iso: string): string {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('ja-JP');
 }
 
-/** スレッドを解決済みにする・未解決に戻す (Swift の setThreadResolved) */
-export type SetResolved = (threadId: string, resolved: boolean) => void;
+/** スレッドへの操作 (Swift の setThreadResolved / replyToThread) */
+export interface ThreadHandlers {
+  setResolved(threadId: string, resolved: boolean): void;
+  reply(threadId: string): void;
+}
+
+/** スレッドの下に出す返信ボタンの文言。出さないときは null */
+export function replyButtonLabel(thread: ThreadPayload): string | null {
+  if (!thread.canResolve) return null;
+  return thread.hasReplyDraft ? '下書きで返信…' : '返信…';
+}
 
 /** スレッドの下に出す解決ボタン。押すと isResolved を反転した状態にする。出さないときは null */
 export function resolveButton(thread: ThreadPayload): { label: string; resolved: boolean } | null {
@@ -14,7 +23,7 @@ export function resolveButton(thread: ThreadPayload): { label: string; resolved:
   return thread.isResolved ? { label: '未解決に戻す', resolved: false } : { label: '解決済みにする', resolved: true };
 }
 
-function renderThread(thread: ThreadPayload, onSetResolved: SetResolved): HTMLElement {
+function renderThread(thread: ThreadPayload, handlers: ThreadHandlers): HTMLElement {
   // 解決済みのスレッドはたたんでおく
   const details = document.createElement('details');
   details.className = 'thread';
@@ -52,40 +61,54 @@ function renderThread(thread: ThreadPayload, onSetResolved: SetResolved): HTMLEl
     details.appendChild(item);
   }
 
+  const replyLabel = replyButtonLabel(thread);
   const resolve = resolveButton(thread);
-  if (resolve) {
+  if (replyLabel || resolve) {
     const actions = document.createElement('div');
     actions.className = 'thread-actions';
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = resolve.label;
-    button.addEventListener('click', (event) => {
-      event.stopPropagation();
-      // GitHub に反映されたら Swift がスレッドを取り直して描き直すので、それまでは押せなくする
-      button.disabled = true;
-      button.textContent = '更新中…';
-      onSetResolved(thread.id, resolve.resolved);
-    });
-    actions.appendChild(button);
+    if (replyLabel) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = replyLabel;
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        // シートは Swift 側で開く
+        handlers.reply(thread.id);
+      });
+      actions.appendChild(button);
+    }
+    if (resolve) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = resolve.label;
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        // GitHub に反映されたら Swift がスレッドを取り直して描き直すので、それまでは押せなくする
+        button.disabled = true;
+        button.textContent = '更新中…';
+        handlers.setResolved(thread.id, resolve.resolved);
+      });
+      actions.appendChild(button);
+    }
     details.appendChild(actions);
   }
   return details;
 }
 
 /** 1 行に付くスレッド (複数可) の注釈 */
-export function renderThreads(threads: ThreadPayload[], onSetResolved: SetResolved): HTMLElement {
+export function renderThreads(threads: ThreadPayload[], handlers: ThreadHandlers): HTMLElement {
   const container = document.createElement('div');
   container.className = 'threads';
-  for (const thread of threads) container.appendChild(renderThread(thread, onSetResolved));
+  for (const thread of threads) container.appendChild(renderThread(thread, handlers));
   return container;
 }
 
 /** 現在の行番号がない (outdated の) スレッドをファイルの先頭にまとめて出す */
-export function renderOutdatedThreads(threads: ThreadPayload[], onSetResolved: SetResolved): HTMLElement {
+export function renderOutdatedThreads(threads: ThreadPayload[], handlers: ThreadHandlers): HTMLElement {
   const details = document.createElement('details');
   details.className = 'outdated-threads';
   const summary = document.createElement('summary');
   summary.textContent = `outdated のスレッド (${threads.length})`;
-  details.append(summary, renderThreads(threads, onSetResolved));
+  details.append(summary, renderThreads(threads, handlers));
   return details;
 }

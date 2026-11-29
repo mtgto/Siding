@@ -22,6 +22,8 @@ final class DiffWebController {
     @ObservationIgnored var onFindingAction: (String, FindingAction) -> Void = { _, _ in }
     /// スレッドの「解決済みにする」「未解決に戻す」。引数はスレッドの ID と、するべき状態
     @ObservationIgnored var onSetThreadResolved: (String, Bool) -> Void = { _, _ in }
+    /// スレッドの「返信…」。引数はスレッドの ID
+    @ObservationIgnored var onReplyToThread: (String) -> Void = { _ in }
     private let receiver = MessageReceiver()
     private var isReady = false
     private var pending = PendingCalls<@MainActor () async -> Void>()
@@ -108,6 +110,8 @@ final class DiffWebController {
             if let id = message["threadId"] as? String, let resolved = message["resolved"] as? Bool {
                 onSetThreadResolved(id, resolved)
             }
+        case "replyToThread":
+            if let id = message["threadId"] as? String { onReplyToThread(id) }
         case "lineClicked":
             // 行の選択はフェーズ 3 (指摘) で使う。いまはログだけ
             Log.review.debug("line clicked \(String(describing: message), privacy: .public)")

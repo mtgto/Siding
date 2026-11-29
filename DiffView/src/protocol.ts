@@ -14,8 +14,10 @@ export interface ThreadPayload {
   line: number | null;
   isResolved: boolean;
   isOutdated: boolean;
-  /** 解決済みにする・未解決に戻すことができる (自分の未送信のコメントだけのスレッドはできない) */
+  /** 解決済みにする・未解決に戻す・返信することができる (自分の未送信のコメントだけのスレッドはできない) */
   canResolve: boolean;
+  /** Siding が送った指摘のスレッドで、Claude の返信の下書きがある */
+  hasReplyDraft: boolean;
   comments: CommentPayload[];
 }
 
@@ -71,5 +73,6 @@ export type OutgoingMessage =
   | { type: 'findingClicked'; id: string }
   | { type: 'findingAction'; id: string; action: FindingAction }
   | { type: 'setThreadResolved'; threadId: string; resolved: boolean }
+  | { type: 'replyToThread'; threadId: string }
   | { type: 'openURL'; url: string }
   | { type: 'error'; message: string };

@@ -33,6 +33,18 @@ struct DiffPayloadTests {
         #expect(!ThreadPayload.from(pending).canResolve)
     }
 
+    @Test func marksThreadsWithReplyDrafts() throws {
+        let file = FilePayload(path: "a.rb", previousPath: nil, baseContent: nil, headContent: "x",
+                               threads: [ThreadPayload.from(thread(id: "a", line: 1)), ThreadPayload.from(thread(id: "b", line: 2))],
+                               outdatedThreads: [ThreadPayload.from(thread(id: "c", line: nil, isOutdated: true))])
+        #expect(file.threads.allSatisfy { !$0.hasReplyDraft })
+        let marked = file.withReplyDrafts(["b", "c"])
+        #expect(marked.threads.map(\.hasReplyDraft) == [false, true])
+        #expect(marked.outdatedThreads.map(\.hasReplyDraft) == [true])
+        let json = String(decoding: try JSONEncoder().encode(marked.threads[1]), as: UTF8.self)
+        #expect(json.contains(#""hasReplyDraft":true"#))
+    }
+
     @Test func encodesThreadWithoutLineAsNullAndAuthorAsNull() throws {
         let payload = ThreadPayload.from(thread(id: "t", line: nil, isOutdated: true))
         let json = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)

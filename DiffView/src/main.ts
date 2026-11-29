@@ -5,7 +5,7 @@ import { buildAnnotations, type Annotation } from './annotations';
 import { renderFindings } from './findings';
 import type { FilePayload, FindingPayload, LineRef, OutgoingMessage, ViewOptions } from './protocol';
 import { isSameFileContent } from './rerender';
-import { renderOutdatedThreads, renderThreads } from './threads';
+import { renderOutdatedThreads, renderThreads, type ThreadHandlers } from './threads';
 import './style.css';
 
 declare global {
@@ -70,9 +70,10 @@ function clear() {
   window.scrollTo(0, 0);
 }
 
-function setThreadResolved(threadId: string, resolved: boolean) {
-  post({ type: 'setThreadResolved', threadId, resolved });
-}
+const threadHandlers: ThreadHandlers = {
+  setResolved: (threadId, resolved) => post({ type: 'setThreadResolved', threadId, resolved }),
+  reply: (threadId) => post({ type: 'replyToThread', threadId }),
+};
 
 function renderLineAnnotation(threads: Annotation['threads'], findings: FindingPayload[]): HTMLElement {
   const container = document.createElement('div');
@@ -85,7 +86,7 @@ function renderLineAnnotation(threads: Annotation['threads'], findings: FindingP
       ),
     );
   }
-  if (threads.length > 0) container.appendChild(renderThreads(threads, setThreadResolved));
+  if (threads.length > 0) container.appendChild(renderThreads(threads, threadHandlers));
   return container;
 }
 
@@ -178,7 +179,7 @@ function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPa
         const metadata = annotation.metadata;
         if (!metadata) return undefined;
         return metadata.kind === 'outdated'
-          ? renderOutdatedThreads(metadata.threads, setThreadResolved)
+          ? renderOutdatedThreads(metadata.threads, threadHandlers)
           : renderLineAnnotation(metadata.threads, metadata.findings);
       },
       onPostRender(_node, _instance, phase) {
