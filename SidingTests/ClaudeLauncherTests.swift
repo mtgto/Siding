@@ -117,6 +117,18 @@ struct ClaudeLauncherTests {
         #expect(prompt.contains("f3 (\(u1.absoluteString))、f9 (\(u2.absoluteString))"))
     }
 
+    @Test func restoringPromptsAskForValidShapeAndAllowSameId() {
+        let url = URL(string: "https://github.com/o/a/pull/1#discussion_r1")!
+        let prompts = [
+            ClaudeLauncher.followUpPrompt(items: [(finding(), url)], headSHA: "fff"),
+            ClaudeLauncher.replyDraftPrompt(finding: finding(), commentURL: url),
+        ]
+        for prompt in prompts {
+            #expect(prompt.contains("severity / path / line / side / title / body"))
+            #expect(prompt.contains("同じ id を使ってよい"))
+        }
+    }
+
     @Test func systemPromptDescribesFollowUpKeys() {
         let prompt = ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config)
         for key in ["\"follow_up\"", "\"follow_up_commit\"", "\"reply_draft\""] {

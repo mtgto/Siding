@@ -191,7 +191,7 @@ struct ReviewWindow: View {
                     FindingsListView(
                         list: findingList, actions: findingActions(findingList, session: session), findingsPath: config.findingsPath(ref),
                         selection: $selectedFinding,
-                        open: { open($0, in: session) },
+                        open: { finding in Task { await open(finding, in: session) } },
                         afterWrite: { await refreshAfterWrite(session) })
                 } else {
                     FindingsPlaceholder(needsLocationChoice: needsLocationChoice)
@@ -495,7 +495,13 @@ struct ReviewWindow: View {
     }
 
     /// 指摘のファイルを開いてその行へジャンプする
-    private func open(_ finding: Finding, in session: ReviewSession) {
+    private func open(_ finding: Finding, in session: ReviewSession) async {
+        // 「前回のレビューから」に入っていないファイルは「見つかりません」になるので、全体に戻してから開く
+        if session.range == .sinceLastReview,
+           !session.displayedFiles.contains(where: { $0.path == finding.path }),
+           session.files.contains(where: { $0.path == finding.path }) {
+            await changeRange(.all, in: session)
+        }
         let line = finding.line.map { LineRef(side: finding.side, line: $0) }
         if session.selection == .file(finding.path), displayedPath == finding.path {
             if let line { web.revealLine(line) }

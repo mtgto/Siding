@@ -129,7 +129,7 @@ struct SubmittedFindingRow: View {
             HStack(spacing: 4) {
                 Text(verbatim: comment.authorLogin ?? "(不明)")
                     .font(.caption.weight(.semibold))
-                Text(comment.createdAt, style: .date)
+                Text(comment.createdAt, format: .dateTime.month().day().hour().minute())
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 if comment.isMine && comment.isPending {

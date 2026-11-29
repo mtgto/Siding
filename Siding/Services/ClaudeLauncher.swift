@@ -52,7 +52,7 @@ nonisolated enum ClaudeLauncher {
         }
         ```
         `start_line` は範囲の指摘のときだけ付ける。
-        id は、消した指摘のものも含めて再利用しない。新しい指摘には、これまで使ったどの id とも違う id を付ける。
+        id は、消した指摘のものも含めて再利用しない。新しい指摘には、これまで使ったどの id とも違う id を付ける。ただし、送信済みの指摘を指摘ファイルに戻すときだけは同じ id を使ってよい。
         """
     }
 
@@ -99,12 +99,12 @@ nonisolated enum ClaudeLauncher {
     /// 送信済みの指摘の対応状況を確かめてもらう依頼 (1 行)。指摘の title などは入れず、id と URL だけで指す
     static func followUpPrompt(items: [(finding: Finding, commentURL: URL)], headSHA: String) -> String {
         let list = items.map { "\($0.finding.id) (\($0.commentURL.absoluteString))" }.joined(separator: "、")
-        return oneLine("次の送信済みの指摘について、レビュースレッド (URL) の返信と、指摘の後のコミットを `gh` と git で確かめて: \(list)。指摘ファイルのその指摘の follow_up に 修正済み / 未修正 / 返信で解決 / 要相談 のどれかと理由を、follow_up_commit に \(headSHA) を書いて。指摘ファイルにその指摘がなければ、同じ id で path / line / title / body を戻してから書いて。GitHub には投稿しない")
+        return oneLine("次の送信済みの指摘について、レビュースレッド (URL) の返信と、指摘の後のコミットを `gh` と git で確かめて: \(list)。指摘ファイルのその指摘の follow_up に 修正済み / 未修正 / 返信で解決 / 要相談 のどれかと理由を、follow_up_commit に \(headSHA) を書いて。指摘ファイルにその指摘がなければ、severity / path / line / side / title / body を付けて戻してから書いて。送信済みの指摘を戻すときは同じ id を使ってよい。GitHub には投稿しない")
     }
 
     /// スレッドへの返信の下書きを書いてもらう依頼 (1 行)
     static func replyDraftPrompt(finding: Finding, commentURL: URL) -> String {
-        oneLine("送信済みの指摘 \(finding.id) のレビュースレッド (\(commentURL.absoluteString)) を読んで、返信の下書きを指摘ファイルのその指摘の reply_draft に書いて。指摘ファイルにその指摘がなければ、同じ id で path / line / title / body を戻してから書いて。GitHub には投稿しない")
+        oneLine("送信済みの指摘 \(finding.id) のレビュースレッド (\(commentURL.absoluteString)) を読んで、返信の下書きを指摘ファイルのその指摘の reply_draft に書いて。指摘ファイルにその指摘がなければ、severity / path / line / side / title / body を付けて戻してから書いて。送信済みの指摘を戻すときは同じ id を使ってよい。GitHub には投稿しない")
     }
 
     /// Siding が読めなかった指摘ファイルを書き直してもらう依頼 (1 行)

@@ -382,11 +382,8 @@ private struct DecidedRow: View {
                     .truncationMode(.head)
                 switch decision.state {
                 case .queued, .submitted:
-                    if decision.state == .submitted {
-                        Badge(text: "送信済み", color: .green)
-                    } else {
-                        Badge(text: "未送信", color: .purple)
-                    }
+                    // 送信済みは SubmittedFindingRow で出すので、ここに来るのは未送信だけ
+                    Badge(text: "未送信", color: .purple)
                     if let body = decision.postedBody {
                         Text(body)
                             .font(.caption)
@@ -406,7 +403,7 @@ private struct DecidedRow: View {
             Spacer(minLength: 4)
             if isBusy {
                 ProgressView().controlSize(.small)
-            } else if isExpanded && decision.state != .submitted {
+            } else if isExpanded {
                 Button("取り消す", action: undo)
                     .controlSize(.small)
                     .help(decision.state == .queued ? "pending review から外して未決に戻す" : "未決に戻す")
