@@ -17,8 +17,6 @@ struct FindingsListView: View {
 
     @State private var queueTarget: Finding?
     @State private var dismissTarget: Finding?
-    @State private var showsQueued = false
-    @State private var showsDismissed = false
     @State private var errorMessage: String?
 
     private var listSelection: Binding<String?> {
@@ -47,20 +45,14 @@ struct FindingsListView: View {
                                 .tag(finding.id)
                         }
                     }
-                    Section {
-                        DisclosureGroup("指摘する (\(list.queued.count))", isExpanded: $showsQueued) {
-                            ForEach(list.queued, id: \.finding.id) { decision in
-                                DecidedRow(decision: decision, isBusy: list.busyIDs.contains(decision.finding.id)) { undo(decision) }
-                                    .id(decision.finding.id)
-                                    .tag(decision.finding.id)
-                            }
+                    Section("指摘する (\(list.queued.count))") {
+                        ForEach(list.queued, id: \.finding.id) { decision in
+                            decidedRow(decision)
                         }
-                        DisclosureGroup("見送り (\(list.dismissed.count))", isExpanded: $showsDismissed) {
-                            ForEach(list.dismissed, id: \.finding.id) { decision in
-                                DecidedRow(decision: decision, isBusy: list.busyIDs.contains(decision.finding.id)) { undo(decision) }
-                                    .id(decision.finding.id)
-                                    .tag(decision.finding.id)
-                            }
+                    }
+                    Section("見送り (\(list.dismissed.count))") {
+                        ForEach(list.dismissed, id: \.finding.id) { decision in
+                            decidedRow(decision)
                         }
                     }
                 }
@@ -83,33 +75,53 @@ struct FindingsListView: View {
         }
     }
 
+    /// 選んでいる行だけ、本文などの詳細とボタンを出す
     private func undecidedRow(_ finding: Finding) -> some View {
         let isStale = isStale(finding)
         let isBusy = list.busyIDs.contains(finding.id)
-        return HStack(alignment: .top) {
-            FindingSummary(finding: finding, isStale: isStale, fixProgress: list.fixProgress(of: finding.id))
-            Spacer(minLength: 4)
-            if isBusy {
-                ProgressView().controlSize(.small)
-            } else {
-                Button("指摘する…") { queueTarget = finding }
-                    .controlSize(.small)
-                    .disabled(isStale)
-                    .help(isStale ? FindingListError.staleCommit.localizedDescription : "本文を確かめて pending review に積む")
-                Menu {
-                    actions(for: finding, isStale: isStale)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+        let isSelected = selection == finding.id
+        let progress = list.fixProgress(of: finding.id)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top) {
+                FindingSummary(finding: finding, isStale: isStale, fixProgress: progress, isExpanded: isSelected)
+                Spacer(minLength: 4)
+                if isBusy {
+                    ProgressView().controlSize(.small)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
+            }
+            if isSelected {
+                FindingDetails(finding: finding, fixProgress: progress)
+                if !isBusy {
+                    HStack {
+                        Button("指摘する…") { queueTarget = finding }
+                            .disabled(isStale)
+                            .help(isStale ? FindingListError.staleCommit.localizedDescription : "本文を確かめて pending review に積む")
+                        Menu {
+                            actions(for: finding, isStale: isStale)
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                    }
+                    .controlSize(.small)
+                }
             }
         }
-        .help(finding.body)
+        .padding(.vertical, isSelected ? 4 : 0)
         .contextMenu {
             if !isBusy { actions(for: finding, isStale: isStale) }
         }
+    }
+
+    private func decidedRow(_ decision: FindingDecision) -> some View {
+        DecidedRow(
+            decision: decision, isBusy: list.busyIDs.contains(decision.finding.id),
+            isExpanded: selection == decision.finding.id
+        ) { undo(decision) }
+            .id(decision.finding.id)
+            .tag(decision.finding.id)
     }
 
     @ViewBuilder
@@ -182,13 +194,16 @@ private struct FindingSummary: View {
     let finding: Finding
     let isStale: Bool
     let fixProgress: FindingList.FixProgress
+    /// 選んでいる行は見出しを省略しない
+    let isExpanded: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 SeverityBadge(severity: finding.severity)
                 Text(finding.title)
-                    .lineLimit(2)
+                    .lineLimit(isExpanded ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: isExpanded)
             }
             Text(verbatim: finding.locationLabel)
                 .font(.caption.monospaced())
@@ -210,16 +225,14 @@ private struct FindingSummary: View {
                             .foregroundStyle(.secondary)
                     case .failed:
                         Badge(text: "修正案を試せなかった", color: .red)
-                            .help(finding.verified ?? "")
                     case .none, .verified:
                         EmptyView()
                     }
                     if finding.suggestion != nil {
                         Badge(text: "修正案あり", color: .blue)
                     }
-                    if let verified = finding.verified, fixProgress != .failed {
+                    if finding.verified != nil, fixProgress != .failed {
                         Badge(text: "verified", color: .green)
-                            .help(verified)
                     }
                     if isStale {
                         Badge(text: "古いコミット", color: .orange)
@@ -231,10 +244,48 @@ private struct FindingSummary: View {
     }
 }
 
+/// 選んでいる未決の指摘の本文、修正案、テストの結果
+private struct FindingDetails: View {
+    let finding: Finding
+    let fixProgress: FindingList.FixProgress
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(finding.body)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if let suggestion = finding.suggestion {
+                Text(suggestion)
+                    .font(.caption.monospaced())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 4))
+            }
+            if let verified = finding.verified {
+                Label {
+                    Text(verified)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                } icon: {
+                    Image(systemName: fixProgress == .failed ? "xmark.circle" : "checkmark.circle")
+                        .foregroundStyle(fixProgress == .failed ? .red : .green)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 /// 「指摘する」「見送り」に移した指摘の行
 private struct DecidedRow: View {
     let decision: FindingDecision
     let isBusy: Bool
+    /// 選んでいる行は省略せずに出し、「取り消す」も出す
+    let isExpanded: Bool
     let undo: () -> Void
 
     var body: some View {
@@ -243,7 +294,8 @@ private struct DecidedRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     SeverityBadge(severity: decision.finding.severity)
                     Text(decision.finding.title)
-                        .lineLimit(2)
+                        .lineLimit(isExpanded ? nil : 2)
+                        .fixedSize(horizontal: false, vertical: isExpanded)
                 }
                 Text(verbatim: decision.finding.locationLabel)
                     .font(.caption.monospaced())
@@ -261,8 +313,9 @@ private struct DecidedRow: View {
                         Text(body)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(3)
-                            .help(body)
+                            .lineLimit(isExpanded ? nil : 3)
+                            .fixedSize(horizontal: false, vertical: isExpanded)
+                            .textSelection(.enabled)
                     }
                 case .dismissed:
                     if let reason = decision.dismissReason {
@@ -275,7 +328,7 @@ private struct DecidedRow: View {
             Spacer(minLength: 4)
             if isBusy {
                 ProgressView().controlSize(.small)
-            } else if decision.state != .submitted {
+            } else if isExpanded && decision.state != .submitted {
                 Button("取り消す", action: undo)
                     .controlSize(.small)
                     .help(decision.state == .queued ? "pending review から外して未決に戻す" : "未決に戻す")
