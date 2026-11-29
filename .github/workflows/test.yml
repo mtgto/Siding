@@ -40,7 +40,7 @@ jobs:
         persist-credentials: false
     - name: test
       run: |
-        xcodebuild -project Siding.xcodeproj -scheme Siding -destination 'platform=macOS' DEVELOPMENT_TEAM= -resultBundlePath test.xcresult test | xcbeautify
+        xcodebuild -project Siding.xcodeproj -scheme Siding -destination 'platform=macOS' DEVELOPMENT_TEAM= -skipPackagePluginValidation -resultBundlePath test.xcresult test | xcbeautify
     - uses: mtgto/xcresult-summary@v1.0.2
       if: ${{ !cancelled() }}
       with:
