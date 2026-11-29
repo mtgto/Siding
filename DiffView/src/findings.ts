@@ -52,7 +52,7 @@ function renderCard(finding: FindingPayload, onClick: (id: string) => void, onAc
   header.append(span('badge severity', finding.severity), ' ', span('finding-title', finding.title));
   if (finding.startLine != null) header.append(' ', span('finding-range', `${finding.startLine}〜${finding.line} 行目`));
   if (finding.suggestion != null) header.append(' ', span('badge suggestion', '修正案あり'));
-  if (finding.verified != null && finding.fixProgress !== 'failed') header.append(' ', span('badge verified', 'verified'));
+  if (finding.verified != null && finding.fixProgress !== 'failed') header.append(' ', span('badge verified', 'テスト済み'));
   if (finding.isStale) header.append(' ', span('badge stale', '古いコミット'));
   const progress = progressLabel(finding);
   if (progress) header.append(' ', span(`finding-progress ${finding.fixProgress}`, progress));

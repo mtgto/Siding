@@ -197,7 +197,7 @@ private struct FindingSummary: View {
                         Badge(text: "修正案あり", color: .blue)
                     }
                     if finding.verified != nil, fixProgress != .failed {
-                        Badge(text: "verified", color: .green)
+                        Badge(text: "テスト済み", color: .green)
                     }
                     if isStale {
                         Badge(text: "古いコミット", color: .orange)
