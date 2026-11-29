@@ -59,6 +59,8 @@ final class ReviewSession {
     private(set) var rangeError: String?
     /// 最後に GitHub から取った head。detail (読み込み済みの head) と違えば新しいコミットがある
     private(set) var remoteHeadSHA: String?
+    /// setRange / load のたびに進める。await の間に別の切り替えや再読み込みがあったら古い結果を捨てるため
+    private var rangeGeneration = 0
     private var sinceLastReviewFiles: [FileChange] = []
     /// キーは "commit...head"。head が変わるまで (load し直すまで) 同じ結果を使う
     private var compareCache: [String: [FileChange]] = [:]
@@ -103,6 +105,7 @@ final class ReviewSession {
         sinceLastReviewFiles = []
         compareCache = [:]
         remoteHeadSHA = nil
+        rangeGeneration += 1
         guard let dataSource = makeDataSource() else {
             state = .failed("GitHub のトークンが未設定です。設定 (⌘,) で入力してから再読み込みしてください。")
             return
@@ -143,6 +146,8 @@ final class ReviewSession {
     }
 
     func setRange(_ newRange: DiffRange) async {
+        rangeGeneration += 1
+        let generation = rangeGeneration
         rangeError = nil
         switch newRange {
         case .all:
@@ -155,10 +160,12 @@ final class ReviewSession {
             }
             do {
                 let changed = try await compare(since: lastReviewedCommit, head: detail.headSHA)
+                guard generation == rangeGeneration else { return }
                 sinceLastReviewFiles = changed
                 range = .sinceLastReview
                 tree = FileTreeNode.build(changed)
             } catch {
+                guard generation == rangeGeneration else { return }
                 Log.store.error("range compare failed ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
                 range = .all
                 tree = FileTreeNode.build(files)

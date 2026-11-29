@@ -15,6 +15,9 @@ private actor FakeDataSource: ReviewDataSource {
     private(set) var contentCalls: [(path: String, commit: String)] = []
     var compareResult: Result<[FileChange], any Error> = .success([])
     private(set) var compareCalls: [(base: String, head: String)] = []
+    /// true の間 compareFiles は releaseCompare まで待つ
+    var holdCompare = false
+    private var compareWaiters: [CheckedContinuation<Void, Never>] = []
     var lastReviewedResult: Result<String?, any Error> = .success(nil)
 
     init(detail: Result<PRDetail, any Error> = .success(FakeDataSource.sampleDetail)) {
@@ -41,9 +44,16 @@ private actor FakeDataSource: ReviewDataSource {
     func reviewThreads(_ ref: PRRef) async throws -> [ReviewThread] { threads }
     func compareFiles(_ ref: PRRef, base: String, head: String) async throws -> [FileChange] {
         compareCalls.append((base, head))
+        if holdCompare { await withCheckedContinuation { compareWaiters.append($0) } }
         return try compareResult.get()
     }
     func lastReviewedCommit(_ ref: PRRef) async throws -> String? { try lastReviewedResult.get() }
+    func setHoldCompare(_ hold: Bool) { holdCompare = hold }
+    func releaseCompare() {
+        holdCompare = false
+        compareWaiters.forEach { $0.resume() }
+        compareWaiters = []
+    }
     func setCompare(_ result: Result<[FileChange], any Error>) { compareResult = result }
     func setLastReviewed(_ result: Result<String?, any Error>) { lastReviewedResult = result }
     func setDetail(_ detail: PRDetail) { detailResult = .success(detail) }
@@ -383,5 +393,45 @@ struct ReviewSessionTests {
         #expect(session.remoteHeadSHA == "head2")
         #expect(session.hasNewCommits)
         #expect(session.detail?.headSHA == "head")
+    }
+
+    private func waitForCompareCall(_ source: FakeDataSource, count: Int) async {
+        while await source.compareCalls.count < count { await Task.yield() }
+    }
+
+    @Test func staleRangeSwitchIsDiscardedWhenRangeChangesAgain() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb"), change("b.rb")])
+        await source.setLastReviewed(.success("old1"))
+        await source.setCompare(.success([change("a.rb")]))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        await source.setHoldCompare(true)
+        let stale = Task { await session.setRange(.sinceLastReview) }
+        await waitForCompareCall(source, count: 1)
+        await session.setRange(.all)
+        await source.releaseCompare()
+        await stale.value
+        #expect(session.range == .all)
+        #expect(session.displayedFiles.map(\.path) == ["a.rb", "b.rb"])
+        #expect(session.tree.count == 2)
+    }
+
+    @Test func staleRangeSwitchIsDiscardedWhenWindowReloads() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb"), change("b.rb")])
+        await source.setLastReviewed(.success("old1"))
+        await source.setCompare(.failure(GitHubError.http(status: 404)))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        await source.setHoldCompare(true)
+        let stale = Task { await session.setRange(.sinceLastReview) }
+        await waitForCompareCall(source, count: 1)
+        await session.load()
+        await source.releaseCompare()
+        await stale.value
+        #expect(session.range == .all)
+        #expect(session.rangeError == nil)
+        #expect(session.displayedFiles.map(\.path) == ["a.rb", "b.rb"])
     }
 }
