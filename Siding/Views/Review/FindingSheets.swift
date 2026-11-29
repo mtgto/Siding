@@ -107,3 +107,71 @@ struct DismissFindingSheet: View {
         dismiss()
     }
 }
+
+/// 送信済みの指摘のスレッドへの返信を書いて pending review に積むシート
+struct ReplySheet: View {
+    let list: FindingList
+    let decision: FindingDecision
+    let headSHA: String
+    /// 積んだあとに呼ぶ。スレッドを取り直して差分を描き直す
+    let afterWrite: () async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var replyBody: String
+    @State private var isWorking = false
+    @State private var errorMessage: String?
+
+    init(list: FindingList, decision: FindingDecision, draft: String?, headSHA: String, afterWrite: @escaping () async -> Void) {
+        self.list = list
+        self.decision = decision
+        self.headSHA = headSHA
+        self.afterWrite = afterWrite
+        _replyBody = State(initialValue: draft ?? "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(decision.finding.title)
+                .font(.headline)
+            Text(verbatim: decision.finding.locationLabel)
+                .font(.callout.monospaced())
+                .foregroundStyle(.secondary)
+            TextEditor(text: $replyBody)
+                .font(.body.monospaced())
+                .frame(minHeight: 200)
+                .disabled(isWorking)
+            if let errorMessage {
+                Text(errorMessage)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+            }
+            HStack {
+                if isWorking { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("キャンセル", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("pending review に積む") { reply() }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isWorking || replyBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding()
+        .frame(minWidth: 520, idealWidth: 600)
+    }
+
+    private func reply() {
+        isWorking = true
+        errorMessage = nil
+        Task {
+            do {
+                try await list.reply(decision.finding.id, body: replyBody, headSHA: headSHA)
+                dismiss()
+                await afterWrite()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isWorking = false
+        }
+    }
+}

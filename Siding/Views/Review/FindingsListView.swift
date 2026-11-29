@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// レビューウィンドウ右側の inspector。Claude の指摘 (未決 / 指摘する / 見送り) を並べる
+/// レビューウィンドウ右側の inspector。Claude の指摘 (未決 / 指摘する / 送信済み / 見送り) を並べる
 struct FindingsListView: View {
     let list: FindingList
     /// 指摘の操作 (シートはレビューウィンドウが開く。差分ビューのカードと共通)
@@ -11,14 +11,17 @@ struct FindingsListView: View {
     @Binding var selection: String?
     /// 行を選んだときに、その指摘のファイルと行を開く
     let open: (Finding) -> Void
-    /// GitHub に書き込んだあと (積んだ・外した) に呼ぶ。スレッドを取り直して差分を描き直す
+    /// GitHub に書き込んだあと (積んだ・外した・返信を消した・resolve した) に呼ぶ。スレッドを取り直して差分を描き直す
     let afterWrite: () async -> Void
 
+    @State private var errorTitle = ""
     @State private var errorMessage: String?
 
     /// 行をクリックして選ぶ。List の選択は使わない (選択の背景がアクセントカラーで塗られ、詳細が読みにくいため)
     private func select(_ id: String) {
         selection = id
+        // 送信済みの行を開いたら、スレッドの最新のコメントまで見たことにする (「返信あり」が消える)
+        if list.record.decisions[id]?.state == .submitted { list.markSeen(id) }
         if let finding = finding(for: id) { open(finding) }
     }
 
@@ -39,10 +42,17 @@ struct FindingsListView: View {
                                 .id(finding.id)
                         }
                     }
-                    Section("指摘する (\((list.queued + list.submitted).count))") {
-                        ForEach(list.queued + list.submitted, id: \.finding.id) { decision in
+                    Section("指摘する (\(list.queued.count))") {
+                        ForEach(list.queued, id: \.finding.id) { decision in
                             decidedRow(decision)
                         }
+                    }
+                    Section {
+                        ForEach(list.submitted, id: \.finding.id) { decision in
+                            submittedRow(decision)
+                        }
+                    } header: {
+                        submittedHeader
                     }
                     Section("見送り (\(list.dismissed.count))") {
                         ForEach(list.dismissed, id: \.finding.id) { decision in
@@ -56,7 +66,7 @@ struct FindingsListView: View {
                 }
             }
         }
-        .alert("取り消せませんでした", isPresented: Binding { errorMessage != nil } set: { if !$0 { errorMessage = nil } }) {
+        .alert(errorTitle, isPresented: Binding { errorMessage != nil } set: { if !$0 { errorMessage = nil } }) {
             Button("OK") {}
         } message: {
             Text(errorMessage ?? "")
@@ -100,6 +110,69 @@ struct FindingsListView: View {
         .padding(.vertical, isSelected ? 4 : 0)
         .contextMenu {
             if !isBusy { actions(for: finding, isStale: isStale) }
+        }
+    }
+
+    /// 「送信済み」の見出しと、まとめて Claude に対応状況を確かめさせるボタン
+    private var submittedHeader: some View {
+        let targets = followUpTargets
+        return HStack {
+            Text("送信済み (\(list.submitted.count))")
+            Spacer()
+            Button("Claude に対応状況を確認させる") { actions.requestFollowUp(targets) }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .disabled(!actions.canAskClaude || targets.isEmpty)
+                .help(actions.canAskClaude
+                      ? "未解決の送信済みの指摘について、返信とその後のコミットを Claude に確かめさせる"
+                      : "Claude が起動しているときに使えます")
+        }
+    }
+
+    /// 対応状況を確かめる送信済みの指摘 (解決済みとスレッドが見つからないものは除く)
+    private var followUpTargets: [(finding: Finding, commentURL: URL)] {
+        list.submitted.compactMap { decision in
+            let state = list.followUp(for: decision).state
+            guard state != .resolved, state != .missing,
+                  let url = FollowUp.thread(for: decision, in: list.threads)?.comments.first?.url
+            else { return nil }
+            return (list.latestFinding(for: decision), url)
+        }
+    }
+
+    private func submittedRow(_ decision: FindingDecision) -> some View {
+        let id = decision.finding.id
+        let latest = list.latestFinding(for: decision)
+        return SubmittedFindingRow(
+            decision: decision, latest: latest, followUp: list.followUp(for: decision),
+            thread: FollowUp.thread(for: decision, in: list.threads), headSHA: actions.headSHA,
+            isBusy: list.busyIDs.contains(id), isExpanded: selection == id, canAskClaude: actions.canAskClaude,
+            reply: { actions.reply(to: decision, draft: latest.replyDraft) },
+            setResolved: { resolved in
+                write(failure: resolved ? "解決済みにできませんでした" : "未解決に戻せませんでした") {
+                    try await list.setResolved(id, resolved: resolved)
+                }
+            },
+            deleteComment: { comment in
+                write(failure: "返信を削除できませんでした") {
+                    try await list.deletePendingReply(id, commentID: comment.id)
+                }
+            },
+            askReplyDraft: { url in actions.requestReplyDraft(latest, commentURL: url) })
+            .modifier(SelectableRow(isSelected: selection == id) { select(id) })
+            .id(id)
+    }
+
+    /// GitHub に書き込み、成功したらスレッドを取り直す (FindingList の threads は次の reconcile まで古いため)
+    private func write(failure title: String, _ operation: @escaping () async throws -> Void) {
+        Task {
+            do {
+                try await operation()
+                await afterWrite()
+            } catch {
+                errorTitle = title
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -149,6 +222,7 @@ struct FindingsListView: View {
                 try await list.undo(decision.finding.id)
                 if decision.state == .queued { await afterWrite() }
             } catch {
+                errorTitle = "取り消せませんでした"
                 errorMessage = error.localizedDescription
             }
         }
@@ -393,7 +467,7 @@ private struct ProblemBanner: View {
     }
 }
 
-private struct SeverityBadge: View {
+struct SeverityBadge: View {
     let severity: Finding.Severity
 
     var body: some View {
@@ -409,7 +483,7 @@ private struct SeverityBadge: View {
     }
 }
 
-private struct Badge: View {
+struct Badge: View {
     let text: String
     let color: Color
 

@@ -32,6 +32,8 @@ struct SidingApp: App {
         WindowGroup("レビュー", for: PRRef.self) { $ref in
             if let ref {
                 ReviewWindow(ref: ref)
+                    // 一覧の updatedAt から PR の更新に気づくため
+                    .environment(store)
             }
         }
         .defaultSize(width: 1400, height: 900)

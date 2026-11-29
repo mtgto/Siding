@@ -11,11 +11,14 @@ nonisolated enum FindingAction: String, Sendable {
 enum FindingSheet: Identifiable {
     case queue(Finding)
     case dismiss(Finding)
+    /// 送信済みの指摘のスレッドへの返信。`draft` は Claude が書いた下書き (初期値にする)
+    case reply(FindingDecision, draft: String?)
 
     var id: String {
         switch self {
         case .queue(let finding): "queue-\(finding.id)"
         case .dismiss(let finding): "dismiss-\(finding.id)"
+        case .reply(let decision, _): "reply-\(decision.finding.id)"
         }
     }
 }
@@ -58,6 +61,21 @@ struct FindingActionHandler {
     /// 読めなかった指摘ファイルの書き直しを頼む
     func requestRewrite(path: String, problems: [String]) {
         request(ClaudeLauncher.rewriteFindingsPrompt(path: path, problems: problems), id: nil, kind: "rewrite-file")
+    }
+
+    /// 送信済みの指摘の対応状況 (返信とその後のコミット) を Claude に確かめさせる
+    func requestFollowUp(_ items: [(finding: Finding, commentURL: URL)]) {
+        guard let headSHA, !items.isEmpty else { return }
+        request(ClaudeLauncher.followUpPrompt(items: items, headSHA: headSHA), id: nil, kind: "follow-up")
+    }
+
+    /// スレッドへの返信の下書きを Claude に書かせる (投稿はしない。下書きは返信シートの初期値になる)
+    func requestReplyDraft(_ finding: Finding, commentURL: URL) {
+        request(ClaudeLauncher.replyDraftPrompt(finding: finding, commentURL: commentURL), id: finding.id, kind: "reply-draft")
+    }
+
+    func reply(to decision: FindingDecision, draft: String?) {
+        present(.reply(decision, draft: draft))
     }
 
     /// 依頼文を Claude のターミナルに送って、行動ログに残す。送れたら true

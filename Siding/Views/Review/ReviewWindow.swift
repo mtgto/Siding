@@ -14,6 +14,7 @@ struct ReviewWindow: View {
     /// このウィンドウで選んだ置き場所。置き場所が複数あるリポジトリでは、開くたびに選ぶ
     @State private var chosenLocation: UUID?
     @Environment(\.openURL) private var openURL
+    @Environment(PullRequestStore.self) private var store
     @Environment(\.openSettings) private var openSettings
     @AppStorage("ReviewShowsClaude") private var showsClaude = true
     @AppStorage(SettingsView.selectedTabKey) private var settingsTab = SettingsView.Tab.general
@@ -38,6 +39,8 @@ struct ReviewWindow: View {
     @State private var dismissedClosedBanner = false
     /// 指摘を積む・見送るシート (指摘リストと差分ビューのカードの両方から開く)
     @State private var findingSheet: FindingSheet?
+    /// 差分の範囲を切り替えられなかった理由 (アラートで出す)
+    @State private var rangeErrorMessage: String?
 
     private var options: DiffViewOptions { DiffViewOptions(diffStyle: diffStyle, expandAll: expandAll) }
 
@@ -134,7 +137,25 @@ struct ReviewWindow: View {
         } detail: {
             VStack(spacing: 0) {
                 if let banner = closedBannerText(session) {
-                    closedBanner(banner)
+                    ReviewBanner(systemImage: "info.circle", text: banner) {
+                        Button("削除…") { isDeleteConfirmationPresented = true }
+                            .disabled(isDeleting)
+                        Button("閉じる") { dismissedClosedBanner = true }
+                    }
+                }
+                // 読んでいる最中に差分を入れ替えないよう、新しい head は「再読み込み」で読む
+                if session.hasNewCommits {
+                    ReviewBanner(systemImage: "arrow.triangle.2.circlepath", text: "PR に新しいコミットがあります") {
+                        Button("再読み込み") { Task { await load(session) } }
+                    }
+                }
+                if let claude, claude.worktreeIsBehind {
+                    ReviewBanner(systemImage: "arrow.up.circle", text: "worktree が PR の最新の head より古いままです") {
+                        if claude.isUpdatingWorktree { ProgressView().controlSize(.small) }
+                        Button("worktree を更新") { Task { await claude.updateWorktree() } }
+                            .disabled(claude.isUpdatingWorktree)
+                            .help("Claude を止めずに worktree を表示中の head に進める")
+                    }
                 }
                 VSplitView {
                 WebView(web.page)
@@ -200,6 +221,10 @@ struct ReviewWindow: View {
                     }
                 case .dismiss(let finding):
                     DismissFindingSheet(finding: finding) { reason in findingList.dismiss(finding.id, reason: reason) }
+                case .reply(let decision, let draft):
+                    ReplySheet(list: findingList, decision: decision, draft: draft, headSHA: session.detail?.headSHA ?? "") {
+                        await refreshAfterWrite(session)
+                    }
                 }
             }
         }
@@ -226,6 +251,16 @@ struct ReviewWindow: View {
             }
         }
         .task(id: session.selection) { await show(session.selection, in: session) }
+        .onChange(of: listUpdatedAt) { old, new in
+            // 一覧に出たばかり (nil から) は更新とみなさない。一覧にない PR は自動では更新しない
+            guard let old, let new, old != new else { return }
+            Task { await checkForUpdates(session) }
+        }
+        .alert("差分の範囲を切り替えられませんでした", isPresented: Binding(get: { rangeErrorMessage != nil }, set: { if !$0 { rangeErrorMessage = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(rangeErrorMessage ?? "")
+        }
         .onChange(of: options) { _, options in web.setOptions(options) }
     }
 
@@ -235,6 +270,15 @@ struct ReviewWindow: View {
     @ToolbarContentBuilder
     private func toolbar(_ session: ReviewSession) -> some ToolbarContent {
         ToolbarItemGroup {
+            Picker("差分の範囲", selection: Binding(get: { session.range }, set: { range in Task { await changeRange(range, in: session) } })) {
+                Text("PR 全体").tag(DiffRange.all)
+                Text("前回のレビューから").tag(DiffRange.sinceLastReview)
+                    .selectionDisabled(session.lastReviewedCommit == nil)
+            }
+            .help(session.lastReviewedCommit == nil
+                  ? "前回のレビューから: まだこの PR をレビューしていないか、前回のレビューが最新の head なので選べません"
+                  : "差分の範囲 (前回のレビューから: 前回レビューしたコミット以降の変更だけを出す)")
+
             Picker("表示", selection: $diffStyle) {
                 Text("統合").tag("unified")
                 Text("左右").tag("split")
@@ -304,21 +348,6 @@ struct ReviewWindow: View {
         }
     }
 
-    private func closedBanner(_ text: String) -> some View {
-        HStack {
-            Image(systemName: "info.circle")
-            Text(text)
-            Spacer()
-            Button("削除…") { isDeleteConfirmationPresented = true }
-                .disabled(isDeleting)
-            Button("閉じる") { dismissedClosedBanner = true }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.regularMaterial)
-        .overlay(alignment: .bottom) { Divider() }
-    }
-
     /// Claude を止めてから worktree と PR のディレクトリを消し、未決の指摘も空にする
     private func deleteWorktree() async {
         guard let config = workspaceConfig, !isDeleting else { return }
@@ -348,6 +377,53 @@ struct ReviewWindow: View {
             findingList?.reconcile(threads: session.threads, fetchedAt: startedAt)
             logWindowOpenedOnce(session)
             await show(session.selection, in: session)
+            if let findingList { await updateChangedPaths(findingList, session: session) }
+        }
+    }
+
+    /// 一覧 (自分の PR とレビュー依頼) にあるこの PR の更新時刻
+    private var listUpdatedAt: Date? {
+        (store.mine + store.reviewRequested)
+            .first { $0.repository == ref.repository && $0.number == ref.number }?
+            .updatedAt
+    }
+
+    /// PR が更新されたとき: head が進んだかを見て (差分は入れ替えない)、スレッドと送信済みの指摘の状況を取り直す
+    private func checkForUpdates(_ session: ReviewSession) async {
+        let startedAt = Date.now
+        let before = session.threads
+        await session.checkForUpdates()
+        // スレッドの取り直しに失敗したら古いスナップショットのままなので、前の時刻で reconcile する
+        // (その後に積んだ決定を「GitHub にない」と誤って消さないように)
+        if session.threads != before { threadsFetchedAt = startedAt }
+        guard let findingList, let threadsFetchedAt else { return }
+        findingList.reconcile(threads: session.threads, fetchedAt: threadsFetchedAt)
+        await show(session.selection, in: session)
+        await updateChangedPaths(findingList, session: session)
+    }
+
+    /// 送信済みの指摘のスレッドの最初のコメントのコミットごとに、head までに変わったファイルを求める (「コード変更あり」の判定)
+    private func updateChangedPaths(_ list: FindingList, session: ReviewSession) async {
+        guard let headSHA = session.detail?.headSHA else { return }
+        let commits = Set(list.submitted.compactMap {
+            FollowUp.thread(for: $0, in: list.threads)?.comments.first?.originalCommit
+        })
+        for commit in commits.sorted() where commit != headSHA {
+            list.setChangedPaths(await session.changedPaths(since: commit), since: commit)
+        }
+    }
+
+    /// 差分の範囲を切り替えて、ツリー・⌘P の候補・表示中のファイルを合わせる
+    private func changeRange(_ range: DiffRange, in session: ReviewSession) async {
+        await session.setRange(range)
+        if let error = session.rangeError { rangeErrorMessage = error }
+        quickOpenIndex = FuzzyIndex([QuickOpenView.overviewCandidate] + session.displayedFiles.map(\.path))
+        if case .file(let path) = session.selection, !session.displayedFiles.contains(where: { $0.path == path }) {
+            // 選択が変われば .task(id: selection) が描き直す
+            session.selection = .overview
+        } else {
+            // 範囲で base 側が変わるので、同じファイルでも描き直す
+            await show(session.selection, in: session)
         }
     }
 
@@ -374,6 +450,7 @@ struct ReviewWindow: View {
         findingList = list
         if let session, session.state == .loaded, let threadsFetchedAt {
             list.reconcile(threads: session.threads, fetchedAt: threadsFetchedAt)
+            await updateChangedPaths(list, session: session)
         }
         await list.poll(interval: FindingsSources.pollInterval(for: config.location))
     }
@@ -394,8 +471,10 @@ struct ReviewWindow: View {
     private func refreshAfterWrite(_ session: ReviewSession) async {
         let startedAt = Date.now
         guard await session.refreshThreads() else { return }
+        threadsFetchedAt = startedAt
         findingList?.reconcile(threads: session.threads, fetchedAt: startedAt)
         await show(session.selection, in: session)
+        if let findingList { await updateChangedPaths(findingList, session: session) }
     }
 
     /// 差分のマーカーにする指摘 (表示中のファイルの未決のものだけ。積んだものは pending のスレッドとして出る)
@@ -483,5 +562,25 @@ struct QuickOpenMenuItem: View {
         Button("ファイルを開く…") { openQuickOpen?.open() }
             .keyboardShortcut("p", modifiers: .command)
             .disabled(openQuickOpen == nil)
+    }
+}
+
+/// ウィンドウの上に縦に並べるお知らせ (クローズ済み、新しいコミット、worktree の遅れ)
+private struct ReviewBanner<Actions: View>: View {
+    let systemImage: String
+    let text: String
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        HStack {
+            Image(systemName: systemImage)
+            Text(text)
+            Spacer()
+            actions
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.regularMaterial)
+        .overlay(alignment: .bottom) { Divider() }
     }
 }
