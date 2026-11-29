@@ -35,6 +35,13 @@ struct FindingsListView: View {
             }
             ScrollViewReader { proxy in
                 List {
+                    Section("総評") {
+                        SummaryCard(
+                            summary: list.summary,
+                            isStale: actions.headSHA.map { list.isSummaryStale(headSHA: $0) } ?? false,
+                            canAskClaude: actions.canAskClaude,
+                            request: { actions.requestSummary(followUpTargets) })
+                    }
                     Section("未決 (\(list.undecided.count))") {
                         ForEach(list.undecided) { finding in
                             undecidedRow(finding)
@@ -113,20 +120,9 @@ struct FindingsListView: View {
         }
     }
 
-    /// 「送信済み」の見出しと、まとめて Claude に対応状況を確かめさせるボタン
+    /// 「送信済み」の見出し
     private var submittedHeader: some View {
-        let targets = followUpTargets
-        return HStack {
-            Text("送信済み (\(list.submitted.count))")
-            Spacer()
-            Button("Claude に対応状況を確認させる") { actions.requestSummary(targets) }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .disabled(!actions.canAskClaude || targets.isEmpty)
-                .help(actions.canAskClaude
-                      ? "未解決の送信済みの指摘について、返信とその後のコミットを Claude に確かめさせる"
-                      : "Claude が起動しているときに使えます")
-        }
+        Text("送信済み (\(list.submitted.count))")
     }
 
     /// 対応状況を確かめる送信済みの指摘 (解決済みとスレッドが見つからないものは除く)
