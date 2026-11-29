@@ -31,7 +31,7 @@ nonisolated enum ClaudeLauncher {
         ```json
         {
           "summary": {
-            "verdict": "merge | fix_first | discuss (マージしてよい / 直してから / 要相談)",
+            "verdict": "merge | fix_first | discuss (マージしてよい / 要修正 / 要相談)",
             "reason": "そう判断した理由。短い文で",
             "checks": ["マージ前に利用者が確かめること (任意。なければ空配列か省略)"],
             "commit": "総評を書いたときの head の commit SHA (\(detail.headSHA) など)"
@@ -109,7 +109,7 @@ nonisolated enum ClaudeLauncher {
     static func summaryPrompt(items: [(finding: Finding, commentURL: URL)], headSHA: String) -> String {
         // セッションが古いシステムプロンプトのまま (summary の形を知らない) でも書けるように、形をここにも書く
         let shape = #"{"verdict": "fix_first", "reason": "理由の要約", "checks": ["マージ前に利用者が確かめること"], "commit": "\#(headSHA)"}"#
-        let rewrite = "PR 全体の総評を指摘ファイルの summary に書き直して。summary はファイルのトップレベルに findings と並べて置く \(shape) の形のオブジェクトにする。verdict は merge (マージしてよい) / fix_first (直してから) / discuss (要相談) のどれか 1 つの英語の値。GitHub には投稿しない"
+        let rewrite = "PR 全体の総評を指摘ファイルの summary に書き直して。summary はファイルのトップレベルに findings と並べて置く \(shape) の形のオブジェクトにする。verdict は merge (マージしてよい) / fix_first (要修正) / discuss (要相談) のどれか 1 つの英語の値。GitHub には投稿しない"
         if items.isEmpty {
             return oneLine(rewrite)
         }

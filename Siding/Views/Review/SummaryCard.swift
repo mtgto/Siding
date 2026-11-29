@@ -64,7 +64,7 @@ private extension ReviewSummary.Verdict {
     var label: String {
         switch self {
         case .merge: "マージしてよい"
-        case .fixFirst: "直してから"
+        case .fixFirst: "要修正"
         case .discuss: "要相談"
         }
     }
