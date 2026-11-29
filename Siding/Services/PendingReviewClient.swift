@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 nonisolated struct PendingReview: Equatable, Sendable {
     let id: String
@@ -33,25 +34,27 @@ nonisolated extension ReviewClient: PendingReviewAPI {
     func pendingReviewState(_ ref: PRRef) async throws -> PendingReviewState {
         let variables = PendingStateVariables(owner: ref.owner, name: ref.name, number: ref.number)
         let data = try await graphQL(GraphQLRequest(query: Self.pendingStateDocument, variables: variables), operation: "pendingReviewState")
-        return try Self.parsePendingReviewState(data)
+        return try Self.checked("pendingReviewState") { try Self.parsePendingReviewState(data) }
     }
 
     func createPendingReview(pullRequestID: String, commitOID: String) async throws -> PendingReview {
         let variables = CreateReviewVariables(pullRequestId: pullRequestID, commitOID: commitOID, event: nil, body: nil)
         let data = try await graphQL(GraphQLRequest(query: Self.createReviewDocument, variables: variables), operation: "addPullRequestReview")
-        return try Self.parsePendingReview(data)
+        return try Self.checked("addPullRequestReview") { try Self.parsePendingReview(data) }
     }
 
     func addThread(reviewID: String, comment: NewReviewComment) async throws -> String {
         let variables = Self.threadVariables(reviewID: reviewID, comment: comment)
         let data = try await graphQL(GraphQLRequest(query: Self.addThreadDocument, variables: variables), operation: "addPullRequestReviewThread")
-        return try Self.parseAddedCommentID(data)
+        return try Self.checked("addPullRequestReviewThread path=\(comment.path) line=\(comment.line.map(String.init) ?? "-")") {
+            try Self.parseAddedCommentID(data)
+        }
     }
 
     func deleteComment(id: String) async throws {
         let data = try await graphQL(GraphQLRequest(query: Self.deleteCommentDocument, variables: DeleteCommentVariables(id: id)),
                                      operation: "deletePullRequestReviewComment")
-        try Self.parseMutation(data)
+        try Self.checked("deletePullRequestReviewComment") { try Self.parseMutation(data) }
     }
 
     func submit(_ state: PendingReviewState, event: ReviewEvent, body: String) async throws {
@@ -64,7 +67,17 @@ nonisolated extension ReviewClient: PendingReviewAPI {
             let variables = CreateReviewVariables(pullRequestId: state.pullRequestID, commitOID: nil, event: event.rawValue, body: body)
             data = try await graphQL(GraphQLRequest(query: Self.createReviewDocument, variables: variables), operation: "addPullRequestReview")
         }
-        try Self.parseMutation(data)
+        try Self.checked("submit") { try Self.parseMutation(data) }
+    }
+
+    /// 応答を読む。GraphQL は errors や null の結果も HTTP 200 で返すので、ここで失敗をログに残す
+    private static func checked<T>(_ operation: String, _ parse: () throws -> T) throws -> T {
+        do {
+            return try parse()
+        } catch {
+            Log.network.error("graphql \(operation, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            throw error
+        }
     }
 
     // MARK: - Variables
