@@ -21,14 +21,21 @@ nonisolated enum ClaudeLauncher {
         - worktree の `.siding/` は Siding が使うディレクトリ (git からは無視される)。消したりコミットしたりしない。変更を元に戻すときも `git clean -x` などで消さない
         - 利用者と指摘について話し合って内容が変わったら、同じ id のまま指摘ファイルのその指摘 (title / body / suggestion など) を更新する。修正案が変わったら、前の verified と fix_status は消す
         - 指摘する / 見送りの決定は利用者が Siding で行う。指摘ファイルに決定を書いたり、見送られた指摘を消したりしない
+        - 指摘ファイルを書き直すときは summary を消さない。総評を書くときは commit に今の head の commit SHA を書く
 
         ## 指摘ファイル
         レビューの指摘は、会話での報告に加えて、次のファイルに JSON で書き出す:
         \(config.findingsPath(ref))
 
-        ファイルの形式 (指摘の配列。指摘を追加・更新するたびにファイル全体を書き直す):
+        ファイルの形式 (総評と指摘の配列。指摘を追加・更新するたびにファイル全体を書き直す):
         ```json
         {
+          "summary": {
+            "verdict": "merge | fix_first | discuss (マージしてよい / 直してから / 要相談)",
+            "reason": "そう判断した理由。短い文で",
+            "checks": ["確かめたこと (任意)"],
+            "commit": "総評を書いたときの head の commit SHA (\(detail.headSHA) など)"
+          },
           "findings": [
             {
               "id": "安定した ID (例: f1, f2…。一度付けたら変えない)",
@@ -51,6 +58,7 @@ nonisolated enum ClaudeLauncher {
           ]
         }
         ```
+        `summary` は PR 全体の総評。指摘がなくても書く。
         `start_line` は範囲の指摘のときだけ付ける。
         id は、消した指摘のものも含めて再利用しない。新しい指摘には、これまで使ったどの id とも違う id を付ける。ただし、送信済みの指摘を指摘ファイルに戻すときだけは同じ id を使ってよい。
         """
@@ -58,7 +66,7 @@ nonisolated enum ClaudeLauncher {
 
     /// 初めて開いたときに送るレビューの依頼。スキルの起動は Claude の判断に任せる
     static func initialPrompt(detail: PRDetail) -> String {
-        "\(detail.htmlURL.absoluteString) をレビューして。指摘は追加の指示どおり指摘ファイルにも書き出して"
+        "\(detail.htmlURL.absoluteString) をレビューして。指摘は追加の指示どおり指摘ファイルにも書き出して。指摘を書き出したあと、PR 全体の総評も指摘ファイルの summary に書いて"
     }
 
     /// 改行とタブを空白 1 つに置き換えて 1 行にし、ほかの制御文字 (ESC など) は取り除く。
@@ -96,10 +104,15 @@ nonisolated enum ClaudeLauncher {
         return oneLine("指摘ファイルの指摘 \(finding.id) (\(finding.title)) は\(old)現在の head \(headSHA) の差分で、まだ当てはまるか確かめて。当てはまるなら id は変えずに path / line / start_line / side を今の差分に合わせ、commit を \(headSHA) にして更新して。当てはまらなければ指摘ファイルからその指摘を消して、理由を教えて")
     }
 
-    /// 送信済みの指摘の対応状況を確かめてもらう依頼 (1 行)。指摘の title などは入れず、id と URL だけで指す
-    static func followUpPrompt(items: [(finding: Finding, commentURL: URL)], headSHA: String) -> String {
+    /// 送信済みの指摘の対応状況を確かめて、PR 全体の総評を書き直してもらう依頼 (1 行)。
+    /// 指摘の title などは入れず、id と URL だけで指す。items が空なら総評の書き直しだけ
+    static func summaryPrompt(items: [(finding: Finding, commentURL: URL)], headSHA: String) -> String {
+        let rewrite = "PR 全体の総評を指摘ファイルの summary に書き直して。commit に \(headSHA) を書いて、reason には直った件数と残っている指摘も書いて。GitHub には投稿しない"
+        if items.isEmpty {
+            return oneLine(rewrite)
+        }
         let list = items.map { "\($0.finding.id) (\($0.commentURL.absoluteString))" }.joined(separator: "、")
-        return oneLine("次の送信済みの指摘について、レビュースレッド (URL) の返信と、指摘の後のコミットを `gh` と git で確かめて: \(list)。指摘ファイルのその指摘の follow_up に 修正済み / 未修正 / 返信で解決 / 要相談 のどれかと理由を、follow_up_commit に \(headSHA) を書いて。指摘ファイルにその指摘がなければ、severity / path / line / side / title / body を付けて戻してから書いて。送信済みの指摘を戻すときは同じ id を使ってよい。GitHub には投稿しない")
+        return oneLine("次の送信済みの指摘について、レビュースレッド (URL) の返信と、指摘の後のコミットを `gh` と git で確かめて: \(list)。指摘ファイルのその指摘の follow_up に 修正済み / 未修正 / 返信で解決 / 要相談 のどれかと理由を、follow_up_commit に \(headSHA) を書いて。指摘ファイルにその指摘がなければ、severity / path / line / side / title / body を付けて戻してから書いて。送信済みの指摘を戻すときは同じ id を使ってよい。そのあと\(rewrite)")
     }
 
     /// スレッドへの返信の下書きを書いてもらう依頼 (1 行)

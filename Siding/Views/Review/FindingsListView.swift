@@ -119,7 +119,7 @@ struct FindingsListView: View {
         return HStack {
             Text("送信済み (\(list.submitted.count))")
             Spacer()
-            Button("Claude に対応状況を確認させる") { actions.requestFollowUp(targets) }
+            Button("Claude に対応状況を確認させる") { actions.requestSummary(targets) }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
                 .disabled(!actions.canAskClaude || targets.isEmpty)

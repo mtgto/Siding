@@ -85,14 +85,14 @@ struct ClaudeLauncherTests {
         #expect(prompts[0].contains("一行目 二行目 三行目 四行目"))
     }
 
-    @Test func followUpPromptsAreSingleLine() {
+    @Test func followUpAndSummaryPromptsAreSingleLine() {
         var broken = finding(title: "一行目\n二行目\u{1B}[31m")
         broken = Finding(
             id: "f\n3\u{1B}", severity: .must, path: "a.rb", line: 1, startLine: nil, side: .right,
             commit: nil, title: broken.title, body: "b", suggestion: nil, verified: nil, source: .myReview)
         let url = URL(string: "https://github.com/octo/app/pull/12#discussion_r99")!
         let prompts = [
-            ClaudeLauncher.followUpPrompt(items: [(broken, url)], headSHA: "fff\n000\u{1B}"),
+            ClaudeLauncher.summaryPrompt(items: [(broken, url)], headSHA: "fff\n000\u{1B}"),
             ClaudeLauncher.replyDraftPrompt(finding: broken, commentURL: url),
         ]
         for prompt in prompts {
@@ -106,21 +106,49 @@ struct ClaudeLauncherTests {
         #expect(prompts[1].contains("reply_draft"))
     }
 
-    @Test func followUpPromptListsEveryItem() {
+    @Test func summaryPromptListsEveryItem() {
         var second = finding()
         second = Finding(
             id: "f9", severity: .ask, path: "a.rb", line: 1, startLine: nil, side: .right,
             commit: nil, title: "t", body: "b", suggestion: nil, verified: nil, source: .myReview)
         let u1 = URL(string: "https://github.com/o/a/pull/1#discussion_r1")!
         let u2 = URL(string: "https://github.com/o/a/pull/1#discussion_r2")!
-        let prompt = ClaudeLauncher.followUpPrompt(items: [(finding(), u1), (second, u2)], headSHA: "fff")
+        let prompt = ClaudeLauncher.summaryPrompt(items: [(finding(), u1), (second, u2)], headSHA: "fff")
         #expect(prompt.contains("f3 (\(u1.absoluteString))、f9 (\(u2.absoluteString))"))
+    }
+
+    @Test func systemPromptDescribesSummary() {
+        let prompt = ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config)
+        #expect(prompt.contains(#""summary""#))
+        #expect(prompt.contains("merge | fix_first | discuss"))
+        #expect(prompt.contains("summary を消さない"))
+    }
+
+    @Test func initialPromptAsksForSummary() {
+        #expect(ClaudeLauncher.initialPrompt(detail: detail).contains("summary"))
+    }
+
+    @Test func summaryPromptChecksSubmittedFindingsThenRewritesSummary() {
+        let url = URL(string: "https://github.com/octo/app/pull/12#discussion_r1")!
+        let prompt = ClaudeLauncher.summaryPrompt(items: [(finding(title: "T"), url)], headSHA: "abc123")
+        #expect(prompt.contains("f3 (https://github.com/octo/app/pull/12#discussion_r1)"))
+        #expect(prompt.contains("follow_up"))
+        #expect(prompt.contains("summary"))
+        #expect(prompt.contains("abc123"))
+        #expect(!prompt.contains("\n"))
+    }
+
+    @Test func summaryPromptWithoutSubmittedFindingsOnlyRewritesSummary() {
+        let prompt = ClaudeLauncher.summaryPrompt(items: [], headSHA: "abc123")
+        #expect(prompt.contains("summary"))
+        #expect(prompt.contains("abc123"))
+        #expect(!prompt.contains("follow_up"))
     }
 
     @Test func restoringPromptsAskForValidShapeAndAllowSameId() {
         let url = URL(string: "https://github.com/o/a/pull/1#discussion_r1")!
         let prompts = [
-            ClaudeLauncher.followUpPrompt(items: [(finding(), url)], headSHA: "fff"),
+            ClaudeLauncher.summaryPrompt(items: [(finding(), url)], headSHA: "fff"),
             ClaudeLauncher.replyDraftPrompt(finding: finding(), commentURL: url),
         ]
         for prompt in prompts {

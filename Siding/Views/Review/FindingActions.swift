@@ -66,10 +66,11 @@ struct FindingActionHandler {
         request(ClaudeLauncher.rewriteFindingsPrompt(path: path, problems: problems), id: nil, kind: "rewrite-file")
     }
 
-    /// 送信済みの指摘の対応状況 (返信とその後のコミット) を Claude に確かめさせる
-    func requestFollowUp(_ items: [(finding: Finding, commentURL: URL)]) {
-        guard let headSHA, !items.isEmpty else { return }
-        request(ClaudeLauncher.followUpPrompt(items: items, headSHA: headSHA), id: nil, kind: "follow-up")
+    /// 送信済みの指摘の対応状況 (返信とその後のコミット) を確かめさせ、PR 全体の総評を書き直させる。
+    /// `items` が空なら総評の書き直しだけ頼む
+    func requestSummary(_ items: [(finding: Finding, commentURL: URL)]) {
+        guard let headSHA else { return }
+        request(ClaudeLauncher.summaryPrompt(items: items, headSHA: headSHA), id: nil, kind: "summary")
     }
 
     /// スレッドへの返信の下書きを Claude に書かせる (投稿はしない。下書きは返信シートの初期値になる)
