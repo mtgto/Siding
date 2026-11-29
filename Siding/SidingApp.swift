@@ -17,6 +17,9 @@ struct SidingApp: App {
                 .task { store.start() }
         }
         .commands {
+            CommandGroup(after: .newItem) {
+                OpenPullRequestMenuItem()
+            }
             CommandGroup(after: .toolbar) {
                 Button("一覧を再読み込み") {
                     Task { await store.refreshAll() }
@@ -39,6 +42,12 @@ struct SidingApp: App {
         .defaultSize(width: 1400, height: 900)
         // PR を指定せずに開くと空のウィンドウになるので、ファイルメニューの「新規レビューウィンドウ」は出さない
         .commandsRemoved()
+
+        Window("URL から PR を開く", id: OpenPullRequestView.windowID) {
+            OpenPullRequestView()
+        }
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
 
         Settings {
             SettingsView()

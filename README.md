@@ -5,6 +5,7 @@
 - 自分の PR / 自分にレビュー依頼された PR を更新日時の降順で一覧表示
 - 未読は GitHub Notifications API で判定 (github.com 上の既読と同期)
 - PR はアプリ内 WebView (WebKit for SwiftUI) で表示
+- 一覧に出ない PR (クローズ済み、監視していないリポジトリ) も、ファイルメニューの「URL から PR を開く…」(⇧⌘O) で URL か `owner/name#番号` を貼ればレビューウィンドウで開ける
 
 ## セットアップ
 

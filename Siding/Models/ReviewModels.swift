@@ -20,6 +20,29 @@ nonisolated struct PRRef: Hashable, Codable, Sendable {
         guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
         self.init(owner: String(parts[0]), name: String(parts[1]), number: pullRequest.number)
     }
+
+    /// 利用者が貼った PR の URL (`https://github.com/<owner>/<name>/pull/<番号>`、後ろに /files などが付いてもよい)
+    /// か `owner/name#番号` から作る。github.com 以外や PR 以外の URL なら nil
+    init?(text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let hash = text.firstIndex(of: "#"), !text.contains("://"), !text.hasPrefix("github.com") {
+            let repository = text[..<hash].split(separator: "/", omittingEmptySubsequences: false)
+            guard repository.count == 2, !repository[0].isEmpty, !repository[1].isEmpty,
+                  let number = Int(text[text.index(after: hash)...]), number > 0
+            else { return nil }
+            self.init(owner: String(repository[0]), name: String(repository[1]), number: number)
+            return
+        }
+        guard let url = URL(string: text.contains("://") ? text : "https://\(text)"),
+              let host = url.host()?.lowercased(), host == "github.com" || host == "www.github.com"
+        else { return nil }
+        // "/owner/name/pull/番号/..." の先頭の空文字を除く
+        let parts = Array(url.path().split(separator: "/", omittingEmptySubsequences: false).dropFirst())
+        guard parts.count >= 4, !parts[0].isEmpty, !parts[1].isEmpty, parts[2] == "pull",
+              let number = Int(parts[3]), number > 0
+        else { return nil }
+        self.init(owner: String(parts[0]), name: String(parts[1]), number: number)
+    }
 }
 
 nonisolated struct PRDetail: Sendable, Equatable {
