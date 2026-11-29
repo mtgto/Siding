@@ -7,6 +7,7 @@ nonisolated enum FindingListError: LocalizedError, Equatable {
     case alreadySubmitted
     case findingGone
     case threadMissing
+    case busy
 
     var errorDescription: String? {
         switch self {
@@ -15,6 +16,7 @@ nonisolated enum FindingListError: LocalizedError, Equatable {
         case .alreadySubmitted: "この指摘はすでに送信されています。取り消すにはブラウザで操作してください"
         case .findingGone: "この指摘は指摘ファイルから消えたか、すでに決定済みです"
         case .threadMissing: "GitHub にこの指摘のスレッドが見つかりません"
+        case .busy: "この指摘への操作を実行中です。終わってからもう一度試してください"
         }
     }
 }
@@ -442,6 +444,8 @@ final class FindingList {
     /// それ以外 (他の人のスレッドなど) はそのまま GitHub に反映する
     func setThreadResolved(_ threadID: String, resolved: Bool) async throws {
         if let decision = submitted.first(where: { FollowUp.thread(for: $0, in: threads)?.id == threadID }) {
+            // setResolved は実行中なら黙って何もしないので、差分ビューから押したときは知らせる
+            guard !busyIDs.contains(decision.finding.id) else { throw FindingListError.busy }
             try await setResolved(decision.finding.id, resolved: resolved)
             return
         }
