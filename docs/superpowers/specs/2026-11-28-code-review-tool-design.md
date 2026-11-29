@@ -137,7 +137,7 @@ worktree を作った直後に流す初期化コマンド (例: ローカルの 
 
 Pod の作業ディレクトリでは Rails サーバーが利用者の作業中ブランチで動いているので、checkout してはいけない。PR ごとに `git worktree` を作る。
 
-- 場所: リポジトリの外に Siding 用の作業ディレクトリを置き、PR ごとに `pr-<番号>/worktree` を作る。指摘ファイルなど Siding の作業ファイルは `pr-<番号>/` の下、worktree の外に置く (リポジトリの `.gitignore` や `.git/info/exclude` を書き換えないため)
+- 場所: リポジトリの外に Siding 用の作業ディレクトリを置き、PR ごとに `pr-<番号>/worktree` を作る。指摘ファイルなど Siding の作業ファイルは worktree の中の `.siding/` に置く。Claude Code のサンドボックスはカレントディレクトリ (worktree) の外に書き込めないため。`.siding/` には `*` とだけ書いた `.gitignore` を置き、ディレクトリごと git から無視させる (リポジトリの `.gitignore` や `.git/info/exclude` は書き換えない)
 - PR の head は `pull/<番号>/head` を fetch して checkout する
 - 作者が push した後にレビューウィンドウで「更新」すると、worktree を新しい head に進める。Claude セッションと指摘はそのまま残す
 - (設計者の判断) 指摘には対象の commit SHA を持たせる。head が進んだら、未決の指摘には「古いコミットへの指摘」と表示し、「Claude に再確認させる」ボタンで新しい差分での有効性と行番号を見直させる (`my-review` の自動再実行はしない。「再レビュー」ボタンで明示的に行う)。pending review に積み済みのコメントは元の commit に付いたまま残す (GitHub が outdated として扱う)。決定状態は指摘 ID で引き継ぐ
@@ -158,7 +158,7 @@ Pod の作業ディレクトリでは Rails サーバーが利用者の作業中
 
 **書き手を分けて競合を避ける:**
 
-- Claude が書く: 指摘ファイル `pr-<番号>/findings.json`。指摘の追加と内容の更新 (修正案の追記など) は Claude が行う
+- Claude が書く: 指摘ファイル `pr-<番号>/worktree/.siding/findings.json`。指摘の追加と内容の更新 (修正案の追記など) は Claude が行う
 - アプリが持つ: 各指摘への利用者の決定 (未決 / 指摘する / 見送り)、編集後の本文、投稿状態。アプリの保存領域に指摘 ID をキーにして保存する
 
 指摘 1 件が持つ情報 (`my-review` の報告形式に合わせる):

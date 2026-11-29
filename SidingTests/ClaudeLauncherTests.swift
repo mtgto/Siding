@@ -39,7 +39,7 @@ struct ClaudeLauncherTests {
 
     @Test func systemPromptContainsFindingsPathAndNoPostRule() {
         let prompt = ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config)
-        #expect(prompt.contains("/siding work/octo/app/pr-12/findings.json"))
+        #expect(prompt.contains("/siding work/octo/app/pr-12/worktree/.siding/findings.json"))
         #expect(prompt.contains("https://github.com/octo/app/pull/12"))
         #expect(prompt.contains("Fix the user's N+1"))
         #expect(prompt.contains("main"))

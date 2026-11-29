@@ -19,7 +19,7 @@ struct WorkspaceConfigTests {
         )
         #expect(config.prDirectory(ref) == "/Users/me/siding/octo/app/pr-12")
         #expect(config.worktreePath(ref) == "/Users/me/siding/octo/app/pr-12/worktree")
-        #expect(config.findingsPath(ref) == "/Users/me/siding/octo/app/pr-12/findings.json")
+        #expect(config.findingsPath(ref) == "/Users/me/siding/octo/app/pr-12/worktree/.siding/findings.json")
         #expect(!config.worktreePath(ref).hasPrefix(config.repositoryPath + "/"))
     }
 

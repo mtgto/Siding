@@ -71,9 +71,15 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
         prDirectory(ref) + "/worktree"
     }
 
-    /// Claude が書く指摘ファイル。worktree の外に置く
+    /// Siding が使う worktree の中のディレクトリ。中の `.gitignore` (`*`) でディレクトリごと git から無視される。
+    /// Claude Code のサンドボックスはカレントディレクトリ (worktree) の外に書き込めないので、worktree の中に置く
+    func sidingDirectory(_ ref: PRRef) -> String {
+        worktreePath(ref) + "/.siding"
+    }
+
+    /// Claude が書く指摘ファイル
     func findingsPath(_ ref: PRRef) -> String {
-        prDirectory(ref) + "/findings.json"
+        sidingDirectory(ref) + "/findings.json"
     }
 
     /// ローカルのときの作業ディレクトリの既定値

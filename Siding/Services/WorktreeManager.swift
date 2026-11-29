@@ -49,7 +49,7 @@ nonisolated struct WorktreeManager: Sendable {
         }
     }
 
-    /// worktree と PR のディレクトリ (指摘ファイルを含む) を消す。指摘ファイルも消えるので、確認は呼び出し側で行う
+    /// worktree (指摘ファイルを含む) と PR のディレクトリを消す。指摘ファイルも消えるので、確認は呼び出し側で行う
     func remove(_ ref: PRRef) async throws {
         let q = ShellQuote.quote
         let repo = q(config.repositoryPath)
@@ -70,6 +70,7 @@ nonisolated struct WorktreeManager: Sendable {
         let repo = q(config.repositoryPath)
         let worktree = q(config.worktreePath(ref))
         let sha = q(headSHA)
+        let siding = q(config.sidingDirectory(ref))
         let setup = config.setupCommand.map { "(cd \(worktree) && sh -c \(q($0))) >&2\n  " } ?? ""
         return """
         set -e
@@ -89,6 +90,9 @@ nonisolated struct WorktreeManager: Sendable {
         else
           echo dirty
         fi
+        # 指摘ファイルを置くディレクトリ。自分自身ごと git から無視させる
+        mkdir -p \(siding)
+        [ -e \(siding)/.gitignore ] || printf '*\\n' > \(siding)/.gitignore
         """
     }
 

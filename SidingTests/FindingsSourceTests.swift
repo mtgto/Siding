@@ -31,7 +31,7 @@ struct FindingsSourceTests {
         _ = try await source.read()
         let argv = try #require(runner.calls.first)
         #expect(argv.first == "kubectl")
-        let quoted = ShellQuote.quote("/Users/me/it's siding/octo/app/pr-12/findings.json")
+        let quoted = ShellQuote.quote("/Users/me/it's siding/octo/app/pr-12/worktree/.siding/findings.json")
         #expect(argv.last == "if [ -e \(quoted) ]; then cat \(quoted); else exit 3; fi")
     }
 

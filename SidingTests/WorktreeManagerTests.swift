@@ -167,6 +167,9 @@ struct WorktreeManagerTests {
         #expect(try await manager.prepare(ref, headSHA: head1) == .created)
         #expect(FileManager.default.fileExists(atPath: worktree + "/b.txt"))
         #expect(FileManager.default.fileExists(atPath: worktree + "/setup-ran"))
+        // 指摘ファイルの置き場所は git から見えない
+        try "{}".write(toFile: fixture.config.findingsPath(ref), atomically: true, encoding: .utf8)
+        #expect(try await !fixture.sh("git -C \(fixture.q(worktree)) status --porcelain --untracked-files=all").contains(".siding"))
         #expect(try await manager.prepare(ref, headSHA: head1) == .upToDate)
 
         // head が進んだら移動する
@@ -195,6 +198,12 @@ struct WorktreeManagerTests {
         // git worktree remove を使わずにディレクトリごと消されても、作り直せる
         try FileManager.default.removeItem(atPath: fixture.config.prDirectory(ref))
         #expect(try await manager.prepare(ref, headSHA: head) == .created)
+
+        // .siding だけ消されても、次の準備で作り直す
+        let siding = fixture.config.worktreePath(ref) + "/.siding"
+        try FileManager.default.removeItem(atPath: siding)
+        #expect(try await manager.prepare(ref, headSHA: head) == .upToDate)
+        #expect(try String(contentsOfFile: siding + "/.gitignore", encoding: .utf8) == "*\n")
     }
 
     @Test func removeDeletesWorktreeAndPRDirectory() async throws {
