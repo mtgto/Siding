@@ -145,7 +145,7 @@ struct FindingsListView: View {
     /// 依頼文を Claude のターミナルに送って、行動ログに残す
     private func requestClaude(_ prompt: String, id: String?, kind: String) {
         guard let claude, claude.state == .running else { return }
-        claude.send(prompt + "\r")
+        Task { await claude.submit(prompt) }
         ReviewLog.shared.append(.claudeRequested(id: id, kind: kind), ref: list.ref, location: list.location)
     }
 

@@ -48,6 +48,7 @@ final class ClaudePane {
     @ObservationIgnored private let sessions: ClaudeSessionStore
     @ObservationIgnored private let environment: [String: String]?
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let sleep: (Duration) async -> Void
     @ObservationIgnored private let makeTerminal: (TerminalLaunch, ClaudePane) -> any ClaudeTerminal
     @ObservationIgnored private var launchedAt: Date?
     @ObservationIgnored private var launchedWithResume = false
@@ -65,6 +66,7 @@ final class ClaudePane {
         sessions: ClaudeSessionStore = .shared,
         environment: [String: String]? = nil,
         now: @escaping () -> Date = Date.init,
+        sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         makeTerminal: @escaping (TerminalLaunch, ClaudePane) -> any ClaudeTerminal = { ClaudeTerminalHost(launch: $0, pane: $1) }
     ) {
         self.ref = ref
@@ -74,6 +76,7 @@ final class ClaudePane {
         self.sessions = sessions
         self.environment = environment
         self.now = now
+        self.sleep = sleep
         self.makeTerminal = makeTerminal
         state = config == nil ? .notConfigured : .preparing
     }
@@ -185,9 +188,23 @@ final class ClaudePane {
         state = .failed(message)
     }
 
+    /// 依頼文を送ってから Enter を送るまでの間隔。
+    /// まとめて届いた入力を Claude Code は貼り付けとして扱い、同じ書き込みの中の Enter を改行にしてしまう
+    static let submitDelay: Duration = .milliseconds(300)
+
     /// Claude への依頼などをターミナルに送る
     func send(_ text: String) {
         terminal?.send(text)
+    }
+
+    /// 1 行の依頼文を入力して、少し待ってから Enter で送信する。
+    /// 待っている間にターミナルが変わったら (再接続など)、新しいターミナルには Enter を送らない
+    func submit(_ prompt: String) async {
+        guard let target = terminal else { return }
+        target.send(prompt)
+        await sleep(Self.submitDelay)
+        guard target === terminal else { return }
+        target.send("\r")
     }
 
     /// ウィンドウを閉じたときに呼ぶ。起動の途中なら中断する。

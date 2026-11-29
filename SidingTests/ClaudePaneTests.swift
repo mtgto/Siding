@@ -37,6 +37,8 @@ struct ClaudePaneTests {
     private final class Harness {
         var terminals: [FakeTerminal] = []
         var now = Date(timeIntervalSince1970: 1000)
+        /// submit() の待ち時間の代わりに呼ぶ
+        var onSleep: () async -> Void = {}
         let sessions: ClaudeSessionStore
         let runner: any CommandRunner
         let pane: ClaudePane
@@ -46,11 +48,13 @@ struct ClaudePaneTests {
             self.runner = runner
             var terminals: (FakeTerminal) -> Void = { _ in }
             var clock: () -> Date = { Date() }
+            var sleeper: () async -> Void = {}
             pane = ClaudePane(
                 ref: ref, detail: detail, config: config,
                 runner: runner, sessions: sessions,
                 environment: ["PATH": "/usr/bin:/bin"],
                 now: { clock() },
+                sleep: { _ in await sleeper() },
                 makeTerminal: { launch, _ in
                     let terminal = FakeTerminal(launch: launch)
                     terminals(terminal)
@@ -59,6 +63,7 @@ struct ClaudePaneTests {
             )
             terminals = { [unowned self] in self.terminals.append($0) }
             clock = { [unowned self] in self.now }
+            sleeper = { [unowned self] in await self.onSleep() }
         }
     }
 
@@ -197,6 +202,26 @@ struct ClaudePaneTests {
         let terminal = try #require(h.terminals.first)
         #expect(terminal.sent == ["hello\r"])
         #expect(terminal.terminated)
+    }
+
+    @Test func submitSendsEnterSeparatelyAfterPrompt() async throws {
+        let h = harness(config: config)
+        await h.pane.start()
+        let terminal = try #require(h.terminals.first)
+        h.onSleep = { #expect(terminal.sent == ["依頼文"]) }
+        await h.pane.submit("依頼文")
+        #expect(terminal.sent == ["依頼文", "\r"])
+    }
+
+    @Test func submitDoesNotSendEnterToReplacedTerminal() async throws {
+        let h = harness(config: config)
+        await h.pane.start()
+        let first = try #require(h.terminals.first)
+        h.onSleep = { await h.pane.reconnect() }
+        await h.pane.submit("依頼文")
+        #expect(first.sent == ["依頼文"])
+        #expect(h.terminals.count == 2)
+        #expect(h.terminals[1].sent.isEmpty)
     }
 
     @Test func stopShowsReconnect() async {
