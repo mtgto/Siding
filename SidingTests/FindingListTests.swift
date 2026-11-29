@@ -11,6 +11,8 @@ final class FakePendingReviewAPI: PendingReviewAPI {
         case addThread(reviewID: String, comment: NewReviewComment)
         case delete(id: String)
         case submit(PendingReviewState, event: ReviewEvent, body: String)
+        case reply(reviewID: String, threadID: String, body: String)
+        case resolve(threadID: String, resolved: Bool)
     }
 
     /// pendingReviewState が返す状態 (setState でブラウザでの送信などを真似る)
@@ -58,9 +60,14 @@ final class FakePendingReviewAPI: PendingReviewAPI {
         received.withLock { $0.append(.delete(id: id)) }
     }
 
-    func addReply(reviewID: String, threadID: String, body: String) async throws -> String { "C-reply" }
+    func addReply(reviewID: String, threadID: String, body: String) async throws -> String {
+        received.withLock { $0.append(.reply(reviewID: reviewID, threadID: threadID, body: body)) }
+        return "C-reply"
+    }
 
-    func setResolved(threadID: String, resolved: Bool) async throws {}
+    func setResolved(threadID: String, resolved: Bool) async throws {
+        received.withLock { $0.append(.resolve(threadID: threadID, resolved: resolved)) }
+    }
 
     func submit(_ state: PendingReviewState, event: ReviewEvent, body: String) async throws {
         guard holdSubmit else {
@@ -134,6 +141,29 @@ struct FindingListTests {
             isOutdated: false, comments: [ReviewComment(
                 id: commentID, authorLogin: "me", bodyHTML: "", createdAt: Date(timeIntervalSince1970: 0),
                 url: URL(string: "https://example.com")!, isPending: isPending)])
+    }
+
+    private func comment(
+        _ id: String, mine: Bool = false, pending: Bool = false, at seconds: Double = 0, commit: String? = nil
+    ) -> ReviewComment {
+        ReviewComment(
+            id: id, authorLogin: mine ? "me" : "other", bodyHTML: "", createdAt: Date(timeIntervalSince1970: seconds),
+            url: URL(string: "https://example.com")!, isPending: pending, body: "", isMine: mine, originalCommit: commit)
+    }
+
+    private func fullThread(
+        _ id: String, path: String = "a.swift", resolved: Bool = false, comments: [ReviewComment]
+    ) -> ReviewThread {
+        ReviewThread(
+            id: id, path: path, line: 1, originalLine: 1, diffSide: .right, isResolved: resolved, isOutdated: false,
+            comments: comments)
+    }
+
+    /// 指摘を積んで送信済みにする。コメント ID は "C-<path>"
+    private func submitted(_ list: FindingList, ids: [String: String]) async throws {
+        list.ingest(file(ids.sorted { $0.key < $1.key }.map { entry($0.key, path: $0.value) }))
+        for id in ids.keys.sorted() { try await list.queue(id, body: "b", headSHA: head) }
+        try await list.submit(event: .comment, body: "")
     }
 
     // MARK: - Reading
@@ -462,7 +492,8 @@ struct FindingListTests {
         list.dismiss("f3", reason: nil)
         try await list.submit(event: .comment, body: "まとめ")
         #expect(api.calls.last == .submit(api.state, event: .comment, body: "まとめ"))
-        #expect(list.queued.map(\.state) == [.submitted, .submitted])
+        #expect(list.queued.isEmpty)
+        #expect(list.submitted.map(\.state) == [.submitted, .submitted])
         #expect(list.dismissed.map(\.finding.id) == ["f3"])
         let row = try #require(logRows("review_submitted").first)
         #expect(row["queued_ids"] as? [String] == ["f1", "f2"])
@@ -524,6 +555,156 @@ struct FindingListTests {
         #expect(api.calls.filter { if case .submit = $0 { true } else { false } }.count == 1)
         #expect(api.calls.filter { $0 == .state }.count == 1)
         #expect(!list.isSubmitting)
+    }
+
+    // MARK: - Follow-up
+
+    @Test func queuedAndSubmittedAreSeparate() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1"), entry("f2", path: "b.swift")]))
+        try await list.queue("f1", body: "b", headSHA: head)
+        try await list.submit(event: .comment, body: "")
+        try await list.queue("f2", body: "b", headSHA: head)
+        #expect(list.queued.map(\.finding.id) == ["f2"])
+        #expect(list.submitted.map(\.finding.id) == ["f1"])
+    }
+
+    @Test func submittedAreSortedByFollowUp() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list(api: withReview())
+        try await submitted(list, ids: ["f1": "a.swift", "f2": "b.swift", "f3": "c.swift"])
+        list.reconcile(threads: [
+            fullThread("T1", path: "a.swift", resolved: true, comments: [comment("C-a.swift", mine: true)]),
+            fullThread("T2", path: "b.swift", comments: [comment("C-b.swift", mine: true)]),
+            fullThread("T3", path: "c.swift", comments: [comment("C-c.swift", mine: true), comment("R3", at: 5)]),
+        ], fetchedAt: Date(timeIntervalSince1970: 0))
+        #expect(list.submitted.map(\.finding.id) == ["f3", "f2", "f1"])
+    }
+
+    @Test func markSeenClearsNewReply() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list(api: withReview())
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.reconcile(
+            threads: [fullThread("T1", comments: [comment("C-a.swift", mine: true), comment("R1", at: 5)])],
+            fetchedAt: Date(timeIntervalSince1970: 0))
+        let decision = try #require(list.submitted.first)
+        #expect(list.followUp(for: decision).state == .replied)
+        list.markSeen("f1")
+        #expect(list.record.decisions["f1"]?.threadSeenAt == Date(timeIntervalSince1970: 5))
+        #expect(list.followUp(for: try #require(list.submitted.first)).state == .unaddressed)
+        #expect(FindingRecordStore.load(from: recordURL) == list.record)
+    }
+
+    @Test func changedPathsAreLookedUpByOriginalCommit() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list(api: withReview())
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.reconcile(
+            threads: [fullThread("T1", comments: [comment("C-a.swift", mine: true, commit: "old1")])],
+            fetchedAt: Date(timeIntervalSince1970: 0))
+        let decision = try #require(list.submitted.first)
+        #expect(list.followUp(for: decision).state == .unaddressed)
+        list.setChangedPaths(["a.swift"], since: "other")
+        #expect(list.followUp(for: decision).state == .unaddressed)
+        list.setChangedPaths(["a.swift"], since: "old1")
+        #expect(list.followUp(for: decision).state == .codeChanged)
+        list.setChangedPaths(nil, since: "old1")
+        #expect(list.followUp(for: decision).state == .unaddressed)
+    }
+
+    @Test func latestFindingPrefersFile() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list(api: withReview())
+        try await submitted(list, ids: ["f1": "a.swift"])
+        let decision = try #require(list.submitted.first)
+        #expect(list.latestFinding(for: decision) == list.findings[0])
+        list.ingest(file([entry("f1", path: "a.swift", body: "更新")]))
+        #expect(list.latestFinding(for: decision).body == "更新")
+        list.ingest(file([]))
+        #expect(list.latestFinding(for: decision) == decision.finding)
+    }
+
+    @Test func replyUsesExistingPendingReview() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.reconcile(
+            threads: [fullThread("T1", comments: [comment("C-a.swift", mine: true)])],
+            fetchedAt: Date(timeIntervalSince1970: 0))
+        api.setState(PendingReviewState(
+            pullRequestID: "PR1", review: PendingReview(id: "R9", commitOID: "x", commentCount: 0)))
+        try await list.reply("f1", body: "返信", headSHA: head)
+        #expect(api.calls.last == .reply(reviewID: "R9", threadID: "T1", body: "返信"))
+        #expect(!api.calls.contains { if case .create = $0 { true } else { false } })
+        #expect(logRows("thread_replied").first?["body"] as? String == "返信")
+        #expect(list.busyIDs.isEmpty)
+    }
+
+    @Test func replyCreatesPendingReviewWhenNone() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.reconcile(
+            threads: [fullThread("T1", comments: [comment("C-a.swift", mine: true)])],
+            fetchedAt: Date(timeIntervalSince1970: 0))
+        api.setState(PendingReviewState(pullRequestID: "PR1", review: nil))
+        try await list.reply("f1", body: "返信", headSHA: "newhead")
+        #expect(api.calls.contains(.create(pullRequestID: "PR1", commitOID: "newhead")))
+        #expect(api.calls.last == .reply(reviewID: "R-new", threadID: "T1", body: "返信"))
+    }
+
+    @Test func replyToMissingThreadThrows() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        try await submitted(list, ids: ["f1": "a.swift"])
+        let callCount = api.calls.count
+        await #expect(throws: FindingListError.threadMissing) {
+            try await list.reply("f1", body: "返信", headSHA: head)
+        }
+        await #expect(throws: FindingListError.threadMissing) {
+            try await list.setResolved("f1", resolved: true)
+        }
+        #expect(api.calls.count == callCount)
+        #expect(FindingListError.threadMissing.errorDescription == "GitHub にこの指摘のスレッドが見つかりません")
+    }
+
+    @Test func resolveCallsAPIAndLogs() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.reconcile(
+            threads: [fullThread("T1", comments: [comment("C-a.swift", mine: true)])],
+            fetchedAt: Date(timeIntervalSince1970: 0))
+        try await list.setResolved("f1", resolved: true)
+        #expect(api.calls.last == .resolve(threadID: "T1", resolved: true))
+        let row = try #require(logRows("thread_resolved").first)
+        #expect(row["id"] as? String == "f1")
+        #expect(row["resolved"] as? Bool == true)
+    }
+
+    @Test func deletePendingReplyIgnoresOthersAndSubmittedComments() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.reconcile(threads: [fullThread("T1", comments: [
+            comment("C-a.swift", mine: true), comment("R-other", pending: true),
+            comment("R-sent", mine: true), comment("R-mine", mine: true, pending: true),
+        ])], fetchedAt: Date(timeIntervalSince1970: 0))
+        let callCount = api.calls.count
+        try await list.deletePendingReply("f1", commentID: "R-other")
+        try await list.deletePendingReply("f1", commentID: "R-sent")
+        try await list.deletePendingReply("f1", commentID: "unknown")
+        #expect(api.calls.count == callCount)
+        try await list.deletePendingReply("f1", commentID: "R-mine")
+        #expect(api.calls.last == .delete(id: "R-mine"))
     }
 
     @Test func shortSHAOfHeadIsNotStale() throws {

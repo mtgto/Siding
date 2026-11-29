@@ -39,8 +39,8 @@ struct FindingsListView: View {
                                 .id(finding.id)
                         }
                     }
-                    Section("指摘する (\(list.queued.count))") {
-                        ForEach(list.queued, id: \.finding.id) { decision in
+                    Section("指摘する (\((list.queued + list.submitted).count))") {
+                        ForEach(list.queued + list.submitted, id: \.finding.id) { decision in
                             decidedRow(decision)
                         }
                     }

@@ -12,6 +12,8 @@ nonisolated enum ReviewLogEvent: Sendable {
     case findingUndone(id: String, from: FindingDecision.State, reason: String)
     case claudeRequested(id: String?, kind: String)
     case reviewSubmitted(event: ReviewEvent, body: String, queuedIDs: [String])
+    case threadReplied(id: String, body: String)
+    case threadResolved(id: String, resolved: Bool)
 
     var type: String {
         switch self {
@@ -24,6 +26,8 @@ nonisolated enum ReviewLogEvent: Sendable {
         case .findingUndone: "finding_undone"
         case .claudeRequested: "claude_requested"
         case .reviewSubmitted: "review_submitted"
+        case .threadReplied: "thread_replied"
+        case .threadResolved: "thread_resolved"
         }
     }
 
@@ -48,6 +52,10 @@ nonisolated enum ReviewLogEvent: Sendable {
             ["id": id ?? NSNull(), "kind": kind]
         case let .reviewSubmitted(event, body, queuedIDs):
             ["event": event.rawValue, "body": body, "queued_ids": queuedIDs]
+        case let .threadReplied(id, body):
+            ["id": id, "body": body]
+        case let .threadResolved(id, resolved):
+            ["id": id, "resolved": resolved]
         }
     }
 

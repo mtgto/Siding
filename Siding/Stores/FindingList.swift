@@ -6,6 +6,7 @@ nonisolated enum FindingListError: LocalizedError, Equatable {
     case noToken
     case alreadySubmitted
     case findingGone
+    case threadMissing
 
     var errorDescription: String? {
         switch self {
@@ -13,6 +14,7 @@ nonisolated enum FindingListError: LocalizedError, Equatable {
         case .noToken: "GitHub のトークンが未設定です"
         case .alreadySubmitted: "この指摘はすでに送信されています。取り消すにはブラウザで操作してください"
         case .findingGone: "この指摘は指摘ファイルから消えたか、すでに決定済みです"
+        case .threadMissing: "GitHub にこの指摘のスレッドが見つかりません"
         }
     }
 }
@@ -50,6 +52,8 @@ final class FindingList {
     private(set) var busyIDs: Set<String> = []
     /// レビューを送信中 (2 回目の送信で別のレビューを作らないように)
     private(set) var isSubmitting = false
+    /// 最後の reconcile で受け取ったスレッド (送信済みの指摘の追従と、返信・resolve の宛先)
+    private(set) var threads: [ReviewThread] = []
 
     private let source: any FindingsSource
     /// 呼ぶたびにトークンを読み直す (`ReviewSession` と同じ)。nil ならトークンが未設定
@@ -70,6 +74,8 @@ final class FindingList {
     private var fixRequests: [String: (at: Date, snapshot: Finding?)] = [:]
     /// fix_status が trying になったのに気づいた時刻
     private var tryingSince: [String: Date] = [:]
+    /// 最初のコメントのコミット -> そこから head までに変わったファイル (nil は取れなかった)
+    private var changedPathsByCommit: [String: Set<String>?] = [:]
 
     init(
         ref: PRRef, location: UUID, source: any FindingsSource, makeAPI: @escaping () -> (any PendingReviewAPI)?,
@@ -97,9 +103,17 @@ final class FindingList {
         }
     }
 
-    /// pending review に積んだものと送信済みのもの
+    /// pending review に積んだもの
     var queued: [FindingDecision] {
-        decisions { $0 == .queued || $0 == .submitted }
+        decisions { $0 == .queued }
+    }
+
+    /// 送信済みのもの。返信あり、コード変更あり、未対応、スレッドなし、解決済みの順
+    var submitted: [FindingDecision] {
+        decisions { $0 == .submitted }.sorted {
+            let (a, b) = (followUp(for: $0).state, followUp(for: $1).state)
+            return a != b ? a < b : ($0.decidedAt, $0.finding.id) < ($1.decidedAt, $1.finding.id)
+        }
     }
 
     var dismissed: [FindingDecision] {
@@ -110,6 +124,22 @@ final class FindingList {
         record.decisions.values.filter { matches($0.state) }.sorted {
             ($0.decidedAt, $0.finding.id) < ($1.decidedAt, $1.finding.id)
         }
+    }
+
+    func setChangedPaths(_ paths: Set<String>?, since commit: String) {
+        // 添字で nil を代入するとキーごと消えるので、「取れなかった」も updateValue で残す
+        changedPathsByCommit.updateValue(paths, forKey: commit)
+    }
+
+    func followUp(for decision: FindingDecision) -> FollowUp {
+        let thread = FollowUp.thread(for: decision, in: threads)
+        let changed = thread?.comments.first?.originalCommit.flatMap { changedPathsByCommit[$0] } ?? nil
+        return FollowUp.evaluate(thread: thread, seenAt: decision.threadSeenAt, changedPaths: changed)
+    }
+
+    /// 指摘ファイルに同じ id があればそれ (Claude の判定や返信の下書きが入る)
+    func latestFinding(for decision: FindingDecision) -> Finding {
+        findings.first { $0.id == decision.finding.id } ?? decision.finding
     }
 
     func isStale(_ finding: Finding, headSHA: String) -> Bool {
@@ -328,6 +358,7 @@ final class FindingList {
     /// GitHub のスレッドに合わせて `.queued` の決定を直す。GitHub には書き込まない。
     /// - Parameter fetchedAt: threads を取りに行った時刻。これより後に積んだ決定はスナップショットに載っていないので触らない
     func reconcile(threads: [ReviewThread], fetchedAt: Date) {
+        self.threads = threads
         let comments = Dictionary(
             threads.flatMap(\.comments).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var changed = false
@@ -344,6 +375,68 @@ final class FindingList {
             }
         }
         if changed { saveRecord() }
+    }
+
+    // MARK: - Follow-up
+
+    /// 送信済みの行を選んだとき。最新のコメントまで見たことにする
+    func markSeen(_ id: String) {
+        guard let decision = record.decisions[id], decision.state == .submitted,
+              let latest = FollowUp.thread(for: decision, in: threads)?.latestCommentAt,
+              decision.threadSeenAt != latest
+        else { return }
+        record.decisions[id]?.threadSeenAt = latest
+        saveRecord()
+    }
+
+    /// 返信は pending review に積む (なければ head に作る。`queue` と同じ)
+    func reply(_ id: String, body: String, headSHA: String) async throws {
+        guard !busyIDs.contains(id) else { return }
+        guard let decision = record.decisions[id], decision.state == .submitted else {
+            throw FindingListError.findingGone
+        }
+        guard let thread = FollowUp.thread(for: decision, in: threads) else { throw FindingListError.threadMissing }
+        guard let api = makeAPI() else { throw FindingListError.noToken }
+        busyIDs.insert(id)
+        defer { busyIDs.remove(id) }
+
+        let state = try await api.pendingReviewState(ref)
+        let review: PendingReview
+        if let existing = state.review {
+            review = existing
+        } else {
+            review = try await api.createPendingReview(pullRequestID: state.pullRequestID, commitOID: headSHA)
+        }
+        _ = try await api.addReply(reviewID: review.id, threadID: thread.id, body: body)
+        append(.threadReplied(id: id, body: body))
+    }
+
+    /// resolve は pending review と関係なく即時に反映される
+    func setResolved(_ id: String, resolved: Bool) async throws {
+        guard !busyIDs.contains(id) else { return }
+        guard let decision = record.decisions[id], decision.state == .submitted else {
+            throw FindingListError.findingGone
+        }
+        guard let thread = FollowUp.thread(for: decision, in: threads) else { throw FindingListError.threadMissing }
+        guard let api = makeAPI() else { throw FindingListError.noToken }
+        busyIDs.insert(id)
+        defer { busyIDs.remove(id) }
+
+        try await api.setResolved(threadID: thread.id, resolved: resolved)
+        append(.threadResolved(id: id, resolved: resolved))
+    }
+
+    /// 自分の未送信の返信だけ消す。送信済みのコメントや他人のコメントは消さない
+    func deletePendingReply(_ id: String, commentID: String) async throws {
+        guard !busyIDs.contains(id), let decision = record.decisions[id], decision.state == .submitted,
+              let comment = FollowUp.thread(for: decision, in: threads)?.comments.first(where: { $0.id == commentID }),
+              comment.isMine, comment.isPending
+        else { return }
+        guard let api = makeAPI() else { throw FindingListError.noToken }
+        busyIDs.insert(id)
+        defer { busyIDs.remove(id) }
+
+        try await api.deleteComment(id: commentID)
     }
 
     // MARK: - Private

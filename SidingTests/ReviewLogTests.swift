@@ -52,4 +52,18 @@ struct ReviewLogTests {
         #expect(rows[1]["event"] as? String == "REQUEST_CHANGES")
         #expect(rows[1]["queued_ids"] as? [String] == ["f1"])
     }
+
+    @Test func threadEventsHaveTypeAndFields() throws {
+        let dir = URL.temporaryDirectory.appending(path: "siding-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = ReviewLog(url: dir.appending(path: "review-log.jsonl"))
+        log.append(.threadReplied(id: "f1", body: "返信"), ref: ref, location: location)
+        log.append(.threadResolved(id: "f1", resolved: true), ref: ref, location: location)
+        let rows = try lines(at: log.url)
+        #expect(rows[0]["type"] as? String == "thread_replied")
+        #expect(rows[0]["id"] as? String == "f1")
+        #expect(rows[0]["body"] as? String == "返信")
+        #expect(rows[1]["type"] as? String == "thread_resolved")
+        #expect(rows[1]["resolved"] as? Bool == true)
+    }
 }
