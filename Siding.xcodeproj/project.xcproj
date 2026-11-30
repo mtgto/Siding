@@ -17,6 +17,12 @@
       "version": {
         "up-to-next-major-version": "1.99.4",
       },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/pointfreeco/swift-snapshot-testing",
+      "version": {
+        "up-to-next-major-version": "1.19.7",
+      },
     },
   ],
   "files": [
@@ -81,6 +87,13 @@
         "compile-sources",
         "frameworks",
         "resources",
+      ],
+      "package-product-members": [
+        {
+          "package": "swift-snapshot-testing",
+          "product-name": "SnapshotTesting",
+          "build-phase": { "build-phase": "frameworks" },
+        },
       ],
       "build-settings": {
         "BUNDLE_LOADER": "$(TEST_HOST)",
