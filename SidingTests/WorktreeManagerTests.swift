@@ -36,13 +36,49 @@ struct WorktreeManagerTests {
         let result = try await WorktreeManager(config: config(), runner: runner).prepare(ref, headSHA: sha)
         #expect(result == .created)
         let argv = try #require(runner.calls.first)
-        #expect(argv.prefix(2) == ["/bin/sh", "-lc"])
-        let script = argv[2]
-        #expect(script.contains("pull/12/head"))
-        #expect(script.contains("worktree add --detach"))
-        #expect(script.contains(ShellQuote.quote("/Users/me/src/it's app")))
-        #expect(script.contains(ShellQuote.quote("/Users/me/siding work/octo/app/pr-12/worktree")))
-        #expect(script.contains(ShellQuote.quote(sha)))
+        // スクリプトは中身の変わらない文字列で、パスなどは位置パラメータで渡す
+        #expect(argv == ["/bin/sh", "-lc", WorktreeManager.prepareScript, "sh"] + [
+            "/Users/me/src/it's app",
+            "/Users/me/siding work/octo/app/pr-12",
+            "/Users/me/siding work/octo/app/pr-12/worktree",
+            "/Users/me/siding work/octo/app/pr-12/worktree/.siding",
+            sha,
+            "pull/12/head",
+            "",
+        ])
+    }
+
+    @Test func prepareRejectsMalformedSHAWithoutRunningGit() async {
+        let runner = FakeRunner(stdout: "created\n")
+        await #expect(throws: WorktreeError.self) {
+            try await WorktreeManager(config: config(), runner: runner).prepare(ref, headSHA: "--upload-pack=touch x")
+        }
+        #expect(runner.calls.isEmpty)
+    }
+
+    @Test(arguments: [
+        "0123456789abcdef0123456789abcdef01234567",  // SHA-1
+        "0123456789ABCDEF0123456789ABCDEF01234567",
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",  // SHA-256
+    ])
+    func isCommitSHAAcceptsHexSHA(_ text: String) {
+        #expect(WorktreeManager.isCommitSHA(text))
+    }
+
+    @Test(arguments: [
+        "",
+        "--upload-pack=touch x",
+        "0123456789abcdef",  // 短縮形
+        "0123456789abcdef0123456789abcdef0123456789abcdef",  // 40 と 64 の間
+        "g123456789abcdef0123456789abcdef01234567",
+        "0123456789abcdef0123456789abcdef0123456\n",
+        "-123456789abcdef0123456789abcdef01234567",
+        // isHexDigit は全角の 16 進数も true にするので、isASCII で弾く
+        "０123456789abcdef0123456789abcdef01234567",
+        "ａ123456789abcdef0123456789abcdef01234567",
+    ])
+    func isCommitSHARejectsOthers(_ text: String) {
+        #expect(!WorktreeManager.isCommitSHA(text))
     }
 
     @Test func prepareRunsThroughLocationPrefix() async throws {
@@ -56,17 +92,18 @@ struct WorktreeManagerTests {
     }
 
     @Test func prepareRunsSetupCommandOnlyWhenCreating() throws {
-        let script = WorktreeManager.prepareScript(config: config(setup: "pnpm install"), ref: ref, headSHA: sha)
+        let arguments = WorktreeManager.prepareArguments(config: config(setup: "pnpm install"), ref: ref, headSHA: sha)
+        #expect(arguments.last == "pnpm install")
         // setup は worktree add と created の出力の間にだけある
+        let script = WorktreeManager.prepareScript
         let add = try #require(script.range(of: "worktree add --detach"))
-        let setup = try #require(script.range(of: ShellQuote.quote("pnpm install")))
+        let setup = try #require(script.range(of: #"sh -c "$setup""#))
         let created = try #require(script.range(of: "echo created"))
         #expect(add.upperBound <= setup.lowerBound)
         #expect(setup.upperBound <= created.lowerBound)
-        #expect(script.components(separatedBy: ShellQuote.quote("pnpm install")).count == 2)
+        #expect(script.components(separatedBy: "$setup").count == 3)
 
-        let withoutSetup = WorktreeManager.prepareScript(config: config(), ref: ref, headSHA: sha)
-        #expect(!withoutSetup.contains("pnpm"))
+        #expect(WorktreeManager.prepareArguments(config: config(), ref: ref, headSHA: sha).last == "")
     }
 
     @Test func prepareReportsUpToDateAndUpdated() async throws {
@@ -127,12 +164,13 @@ struct WorktreeManagerTests {
             """)
         }
 
-        func q(_ s: String) -> String { ShellQuote.quote(s) }
+        /// シングルクォートで囲む。中の `'` は `'\\''` にする
+        func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
         @discardableResult
         func sh(_ script: String) async throws -> String {
             let result = try await runner.run(["/bin/sh", "-c", "set -e\n" + script])
-            guard result.status == 0 else { throw ExecutorError.failed(argv: ["sh"], result: result) }
+            guard result.status == 0 else { throw CommandError.failed(argv: ["sh"], result: result) }
             return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 

@@ -29,28 +29,26 @@ nonisolated struct CommandFindingsSource: FindingsSource {
     /// ファイルがないときの終了コード
     static let missingStatus: Int32 = 3
 
-    let executor: Executor
+    let location: WorkspaceConfig.Location
     let path: String
     let runner: any CommandRunner
 
     init(config: WorkspaceConfig, ref: PRRef, runner: any CommandRunner) {
-        executor = Executor(location: config.location)
+        location = config.location
         path = config.findingsPath(ref)
         self.runner = runner
     }
 
-    static func script(path: String) -> String {
-        let quoted = ShellQuote.quote(path)
-        return "if [ -e \(quoted) ]; then cat \(quoted); else exit \(missingStatus); fi"
-    }
+    /// $1 の指摘ファイルを出力する。なければ `missingStatus` で終わる
+    static let script = #"if [ -e "$1" ]; then cat -- "$1"; else exit \#(missingStatus); fi"#
 
     func read() async throws -> Data? {
-        let argv = executor.argv(script: Self.script(path: path), interactive: false)
+        let argv = location.shellArgv(script: Self.script, arguments: [path], interactive: false)
         let result = try await runner.run(argv)
         switch result.status {
         case 0: return Data(result.stdout.utf8)
         case Self.missingStatus: return nil
-        default: throw ExecutorError.failed(argv: argv, result: result)
+        default: throw CommandError.failed(argv: argv, result: result)
         }
     }
 }

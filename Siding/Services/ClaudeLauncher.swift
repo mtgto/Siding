@@ -131,24 +131,31 @@ nonisolated enum ClaudeLauncher {
     /// 起動オプションを選べるようにするのは README の TODO
     static let model = "haiku"
 
-    /// 起動するスクリプト。初回は `--session-id` と依頼文、2 回目以降は `--resume` で同じ会話に戻る
+    /// 起動する claude の argv。初回は `--session-id` と依頼文、2 回目以降は `--resume` で同じ会話に戻る。
+    /// シェルを通さずに位置パラメータとして渡すので、クォートしない
     /// - Parameter executable: テストで `claude` の代わりに使うコマンド
-    static func command(record: ClaudeSessionRecord, systemPrompt: String, initialPrompt: String?, executable: String = "claude") -> String {
+    static func command(record: ClaudeSessionRecord, systemPrompt: String, initialPrompt: String?, executable: String = "claude") -> [String] {
         let id = record.sessionID.uuidString.lowercased()
-        var words = ["exec", executable, "--model", model]
+        var words = [executable, "--model", model]
         words += record.hasStarted ? ["--resume", id] : ["--session-id", id]
-        words += ["--append-system-prompt", ShellQuote.quote(systemPrompt)]
+        words += ["--append-system-prompt", systemPrompt]
         if !record.hasStarted, let initialPrompt {
-            words.append(ShellQuote.quote(initialPrompt))
+            words.append(initialPrompt)
         }
-        return words.joined(separator: " ")
+        return words
     }
 
-    /// ターミナルで実行する argv。worktree に移動してからスクリプトを実行する。
-    /// TERM などは手元の kubectl / container のプロセスに付けてもコンテナの中には届かないので、スクリプトで設定する
-    static func terminalArgv(config: WorkspaceConfig, ref: PRRef, script: String) -> [String] {
-        Executor(location: config.location).argv(
-            script: "export TERM=xterm-256color COLORTERM=truecolor; cd \(ShellQuote.quote(config.worktreePath(ref))) && " + script,
+    /// ターミナルで実行するスクリプト。$1 の worktree に移動して、残りの引数 (claude の argv) を exec する。
+    /// 値を埋め込まないので、パスやプロンプトがシェルに解釈されることはない。
+    /// TERM などは手元の kubectl / container のプロセスに付けてもコンテナの中には届かず、
+    /// `kubectl exec` には環境変数や作業ディレクトリを指定するオプションもないので、スクリプトで設定する
+    static let terminalScript = #"export TERM=xterm-256color COLORTERM=truecolor; cd -- "$1" || exit 1; shift; exec "$@""#
+
+    /// ターミナルで実行する argv。worktree に移動してから `command` を実行する
+    static func terminalArgv(config: WorkspaceConfig, ref: PRRef, command: [String]) -> [String] {
+        config.location.shellArgv(
+            script: terminalScript,
+            arguments: [config.worktreePath(ref)] + command,
             interactive: true
         )
     }

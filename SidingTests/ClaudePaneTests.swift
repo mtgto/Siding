@@ -24,7 +24,7 @@ struct ClaudePaneTests {
     private let detail = PRDetail(
         title: "T", bodyHTML: "", authorLogin: nil,
         htmlURL: URL(string: "https://github.com/octo/app/pull/12")!,
-        baseRef: "main", headRef: "topic", baseSHA: "aaa", headSHA: "bbb", isDraft: false
+        baseRef: "main", headRef: "topic", baseSHA: String(repeating: "a", count: 40), headSHA: String(repeating: "b", count: 40), isDraft: false
     )
     private let config = WorkspaceConfig(repository: "octo/app", location: .local, repositoryPath: "/src/app", workRoot: "/w", setupCommand: nil)
 
@@ -94,10 +94,10 @@ struct ClaudePaneTests {
         #expect(h.pane.state == .running)
         let launch = try #require(h.terminals.first?.launch)
         #expect(launch.executable == "/bin/sh")
-        #expect(launch.args.first == "-lc")
-        let script = try #require(launch.args.last)
-        #expect(script.contains("cd '/w/octo/app/pr-12/worktree' && exec claude --model haiku --session-id"))
-        #expect(script.contains("https://github.com/octo/app/pull/12 をレビューして"))
+        try #require(launch.args.count == 12)
+        #expect(Array(launch.args.prefix(5)) == ["-lc", ClaudeLauncher.terminalScript, "sh", "/w/octo/app/pr-12/worktree", "claude"])
+        #expect(Array(launch.args[5...7]) == ["--model", "haiku", "--session-id"])
+        #expect(try #require(launch.args.last).hasPrefix("https://github.com/octo/app/pull/12 をレビューして"))
         #expect(launch.environment["PATH"] == "/usr/bin:/bin")
         #expect(launch.environment["TERM"] == "xterm-256color")
         #expect(h.sessions.record(for: ref, location: config.id).hasStarted)
@@ -108,9 +108,10 @@ struct ClaudePaneTests {
         sessions.markStarted(ref, location: config.id)
         let h = harness(config: config, sessions: sessions)
         await h.pane.start()
-        let script = try #require(h.terminals.first?.launch.args.last)
-        #expect(script.contains("--resume \(sessions.record(for: ref, location: config.id).sessionID.uuidString.lowercased())"))
-        #expect(!script.contains("をレビューして"))
+        let args = try #require(h.terminals.first?.launch.args)
+        let resume = try #require(args.firstIndex(of: "--resume"))
+        #expect(args[resume + 1] == sessions.record(for: ref, location: config.id).sessionID.uuidString.lowercased())
+        #expect(!args.contains { $0.contains("をレビューして") })
     }
 
     @Test func dirtyWorktreeStillLaunchesWithNotice() async {
@@ -125,7 +126,7 @@ struct ClaudePaneTests {
         let h = harness(config: config, stdout: "up-to-date\n")
         #expect(h.pane.worktreeHeadSHA == nil)
         await h.pane.start()
-        #expect(h.pane.worktreeHeadSHA == "bbb")
+        #expect(h.pane.worktreeHeadSHA == String(repeating: "b", count: 40))
         #expect(!h.pane.worktreeIsBehind)
     }
 
@@ -141,10 +142,10 @@ struct ClaudePaneTests {
         let terminal = try #require(h.terminals.first)
         h.pane.update(detail: PRDetail(
             title: "T", bodyHTML: "", authorLogin: nil, htmlURL: detail.htmlURL,
-            baseRef: "main", headRef: "topic", baseSHA: "aaa", headSHA: "ccc", isDraft: false))
+            baseRef: "main", headRef: "topic", baseSHA: String(repeating: "a", count: 40), headSHA: String(repeating: "c", count: 40), isDraft: false))
         #expect(h.pane.worktreeIsBehind)
         await h.pane.updateWorktree()
-        #expect(h.pane.worktreeHeadSHA == "ccc")
+        #expect(h.pane.worktreeHeadSHA == String(repeating: "c", count: 40))
         #expect(!h.pane.worktreeIsBehind)
         #expect(!h.pane.isUpdatingWorktree)
         #expect(!terminal.terminated)
@@ -158,9 +159,9 @@ struct ClaudePaneTests {
         await h.pane.start()
         h.pane.update(detail: PRDetail(
             title: "T", bodyHTML: "", authorLogin: nil, htmlURL: detail.htmlURL,
-            baseRef: "main", headRef: "topic", baseSHA: "aaa", headSHA: "ccc", isDraft: false))
+            baseRef: "main", headRef: "topic", baseSHA: String(repeating: "a", count: 40), headSHA: String(repeating: "c", count: 40), isDraft: false))
         await h.pane.updateWorktree()
-        #expect(h.pane.worktreeHeadSHA == "bbb")
+        #expect(h.pane.worktreeHeadSHA == String(repeating: "b", count: 40))
         #expect(h.pane.worktreeIsBehind)
         #expect(h.pane.notice == WorktreeError.dirty.localizedDescription)
         #expect(h.terminals.first?.terminated == false)
@@ -177,7 +178,7 @@ struct ClaudePaneTests {
     private func newerDetail() -> PRDetail {
         PRDetail(
             title: "T", bodyHTML: "", authorLogin: nil, htmlURL: detail.htmlURL,
-            baseRef: "main", headRef: "topic", baseSHA: "aaa", headSHA: "ccc", isDraft: false)
+            baseRef: "main", headRef: "topic", baseSHA: String(repeating: "a", count: 40), headSHA: String(repeating: "c", count: 40), isDraft: false)
     }
 
     @Test func updateResultIsDiscardedAfterStopDuringUpdate() async throws {
@@ -190,7 +191,7 @@ struct ClaudePaneTests {
         h.pane.stop()
         runner.release()
         await updating.value
-        #expect(h.pane.worktreeHeadSHA == "bbb")
+        #expect(h.pane.worktreeHeadSHA == String(repeating: "b", count: 40))
         #expect(h.pane.notice == nil)
         #expect(!h.pane.isUpdatingWorktree)
     }
@@ -202,7 +203,7 @@ struct ClaudePaneTests {
         h.pane.update(detail: newerDetail())
         h.pane.isLocked = true
         await h.pane.updateWorktree()
-        #expect(h.pane.worktreeHeadSHA == "bbb")
+        #expect(h.pane.worktreeHeadSHA == String(repeating: "b", count: 40))
         #expect(!h.pane.isUpdatingWorktree)
     }
 
@@ -227,7 +228,7 @@ struct ClaudePaneTests {
         await restarting.value
         #expect(runner.callCount == 3)
         #expect(runner.maxInFlight == 1)
-        #expect(h.pane.worktreeHeadSHA == "ccc")
+        #expect(h.pane.worktreeHeadSHA == String(repeating: "c", count: 40))
         #expect(h.pane.state == .running)
     }
 
@@ -266,8 +267,7 @@ struct ClaudePaneTests {
 
         await h.pane.startNewSession()
         #expect(sessions.record(for: ref, location: config.id).sessionID != oldID)
-        let script = try #require(h.terminals.last?.launch.args.last)
-        #expect(script.contains("--session-id"))
+        #expect(try #require(h.terminals.last?.launch.args).contains("--session-id"))
         #expect(h.pane.state == .running)
         #expect(!h.pane.sessionMayBeMissing)
     }
@@ -285,7 +285,7 @@ struct ClaudePaneTests {
         await h.pane.reconnect()
         #expect(h.terminals.count == 2)
         #expect(h.terminals[0].terminated)
-        #expect(try #require(h.terminals.last?.launch.args.last).contains("--resume"))
+        #expect(try #require(h.terminals.last?.launch.args).contains("--resume"))
     }
 
     @Test func quickFailureOfNewSessionDoesNotOfferNewSession() async {
@@ -360,13 +360,13 @@ struct ClaudePaneTests {
         await h.pane.start()
         let newer = PRDetail(
             title: "T", bodyHTML: "", authorLogin: nil, htmlURL: detail.htmlURL,
-            baseRef: "main", headRef: "topic", baseSHA: "aaa", headSHA: "ccc", isDraft: false
+            baseRef: "main", headRef: "topic", baseSHA: String(repeating: "a", count: 40), headSHA: String(repeating: "c", count: 40), isDraft: false
         )
         h.pane.update(detail: newer)
         await h.pane.reconnect()
-        let script = try #require(runner.calls.last?.last)
-        #expect(script.contains("'ccc'"))
-        #expect(!script.contains("'bbb'"))
+        let args = try #require(runner.calls.last)
+        #expect(args.contains(String(repeating: "c", count: 40)))
+        #expect(!args.contains(String(repeating: "b", count: 40)))
     }
 
     @Test func beginIsNotCancelledWithCaller() async {

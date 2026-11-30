@@ -27,14 +27,14 @@ struct ClaudeLauncherTests {
 
     @Test func firstLaunchUsesSessionIDAndInitialPrompt() {
         let record = ClaudeSessionRecord(sessionID: sessionID, hasStarted: false)
-        let script = ClaudeLauncher.command(record: record, systemPrompt: "SYS", initialPrompt: "INIT")
-        #expect(script == "exec claude --model haiku --session-id 6f9619ff-8b86-d011-b42d-00c04fc964ff --append-system-prompt 'SYS' 'INIT'")
+        let command = ClaudeLauncher.command(record: record, systemPrompt: "SYS", initialPrompt: "INIT")
+        #expect(command == ["claude", "--model", "haiku", "--session-id", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "--append-system-prompt", "SYS", "INIT"])
     }
 
     @Test func laterLaunchResumesWithoutInitialPrompt() {
         let record = ClaudeSessionRecord(sessionID: sessionID, hasStarted: true)
-        let script = ClaudeLauncher.command(record: record, systemPrompt: "SYS", initialPrompt: "INIT")
-        #expect(script == "exec claude --model haiku --resume 6f9619ff-8b86-d011-b42d-00c04fc964ff --append-system-prompt 'SYS'")
+        let command = ClaudeLauncher.command(record: record, systemPrompt: "SYS", initialPrompt: "INIT")
+        #expect(command == ["claude", "--model", "haiku", "--resume", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "--append-system-prompt", "SYS"])
     }
 
     @Test func systemPromptContainsFindingsPathAndNoPostRule() {
@@ -54,16 +54,31 @@ struct ClaudeLauncherTests {
         #expect(ClaudeLauncher.initialPrompt(detail: detail).contains("https://github.com/octo/app/pull/12"))
     }
 
-    @Test func promptWithQuotesStaysOneArgument() async throws {
+    @Test func terminalArgvPassesPromptsVerbatimInWorktree() async throws {
+        // worktree のパスに空白と ' を含めて、シェルに解釈されないことを確かめる
+        let root = FileManager.default.temporaryDirectory.appending(path: "siding it's $(echo x) \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var config = config
+        config.workRoot = root.path(percentEncoded: false)
+        let worktree = config.worktreePath(ref)
+        try FileManager.default.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+
         let record = ClaudeSessionRecord(sessionID: sessionID, hasStarted: false)
-        let system = ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config) + "\nit's \"quoted\" $HOME `x`"
+        let system = ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config) + "\nit's \"quoted\" $HOME `x` $(echo y)"
         let initial = "it's 日本語\nの依頼"
-        // claude の代わりに printf で引数を 1 つずつ NUL 区切りで出す
-        let script = ClaudeLauncher.command(record: record, systemPrompt: system, initialPrompt: initial, executable: "printf '%s\\0'")
-        let result = try await ProcessRunner(environment: ProcessInfo.processInfo.environment).run(["/bin/sh", "-c", script])
+        // claude の代わりに sh で、カレントディレクトリ・TERM と引数を 1 つずつ NUL 区切りで出す
+        let command = ClaudeLauncher.command(
+            record: record, systemPrompt: system, initialPrompt: initial, executable: "/bin/sh")
+        let printer = [#"pwd; printf '%s\0' "$TERM" "$@""#, "printer"]
+        let argv = ClaudeLauncher.terminalArgv(config: config, ref: ref, command: [command[0], "-c"] + printer + command.dropFirst())
+        let result = try await ProcessRunner(environment: ProcessInfo.processInfo.environment).run(argv)
         #expect(result.status == 0)
-        let args = result.stdout.split(separator: "\0", omittingEmptySubsequences: false).dropLast().map(String.init)
-        #expect(args == ["--model", "haiku", "--session-id", sessionID.uuidString.lowercased(), "--append-system-prompt", system, initial])
+        let lines = result.stdout.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        try #require(lines.count == 2)
+        let (pwd, rest) = (lines[0], lines[1])
+        #expect(pwd == worktree)
+        let args = rest.split(separator: "\0", omittingEmptySubsequences: false).dropLast().map(String.init)
+        #expect(args == ["xterm-256color", "--model", "haiku", "--session-id", sessionID.uuidString.lowercased(), "--append-system-prompt", system, initial])
     }
 
     private func finding(line: Int? = 42, commit: String? = "abcdef1234567", title: String = "N+1 クエリ") -> Finding {
@@ -245,13 +260,16 @@ struct ClaudeLauncherTests {
         #expect(prompt.contains("id は、消した指摘のものも含めて再利用しない。新しい指摘には、これまで使ったどの id とも違う id を付ける"))
     }
 
-    @Test func terminalArgvChangesToWorktree() {
-        let argv = ClaudeLauncher.terminalArgv(config: config, ref: ref, script: "exec claude")
-        // TERM などは手元の kubectl に付けてもコンテナの中には届かないので、スクリプトで設定する
-        #expect(argv == ["/bin/sh", "-lc", "export TERM=xterm-256color COLORTERM=truecolor; cd '/siding work/octo/app/pr-12/worktree' && exec claude"])
+    @Test func terminalArgvPassesValuesAsArguments() {
+        let command = ["claude", "--append-system-prompt", "it's"]
+        let argv = ClaudeLauncher.terminalArgv(config: config, ref: ref, command: command)
+        // スクリプトは中身の変わらない文字列で、worktree と claude の argv は位置パラメータで渡す
+        #expect(argv == ["/bin/sh", "-lc", ClaudeLauncher.terminalScript, "sh", "/siding work/octo/app/pr-12/worktree"] + command)
         var k8s = config
         k8s.location = .kubernetes(context: "c", namespace: "n", pod: "p-0", container: nil)
-        #expect(ClaudeLauncher.terminalArgv(config: k8s, ref: ref, script: "exec claude").contains("-it"))
+        let k8sArgv = ClaudeLauncher.terminalArgv(config: k8s, ref: ref, command: command)
+        #expect(k8sArgv.contains("-it"))
+        #expect(Array(k8sArgv.suffix(command.count + 4)) == ["-lc", ClaudeLauncher.terminalScript, "sh", "/siding work/octo/app/pr-12/worktree"] + command)
     }
 
     private let local = UUID()

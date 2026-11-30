@@ -1,37 +1,5 @@
 import Foundation
 
-/// シェルスクリプトを「ローカルでそのまま」か「前置きコマンド (`kubectl exec ...` など) を付けて」実行する argv を組み立てる。
-/// Swift の並行処理の `Executor` プロトコルと同じ名前だが、このモジュールの中ではこちらが優先される
-nonisolated struct Executor: Sendable {
-    let location: WorkspaceConfig.Location
-
-    /// - Parameter interactive: ターミナルで使う (TTY が必要) とき true
-    func argv(script: String, interactive: Bool) -> [String] {
-        switch location {
-        case .local:
-            return ["/bin/sh", "-lc", script]
-        case .kubernetes(let context, let namespace, let pod, let container):
-            var argv = ["kubectl", "--context", context, "-n", namespace, "exec", interactive ? "-it" : "-i", pod]
-            if let container { argv += ["-c", container] }
-            return argv + ["--", "sh", "-lc", script]
-        case .custom(let prefix):
-            // 前置きは利用者が書いた信頼できる値なので、空白で分けるだけにする。-it は利用者がターミナル用に書く。
-            // TTY なしで実行するとき (worktree の準備など) は、TTY を要求すると失敗したり出力に CR が混ざったりするので -t を外す
-            var words = prefix.split(whereSeparator: \.isWhitespace).map(String.init)
-            if !interactive {
-                words = words.compactMap { word in
-                    switch word {
-                    case "-it", "-ti": "-i"
-                    case "-t", "--tty": nil
-                    default: word
-                    }
-                }
-            }
-            return words + ["sh", "-lc", script]
-        }
-    }
-}
-
 nonisolated struct CommandResult: Sendable, Equatable {
     let status: Int32
     let stdout: String
@@ -42,12 +10,12 @@ nonisolated protocol CommandRunner: Sendable {
     func run(_ argv: [String]) async throws -> CommandResult
 }
 
-nonisolated enum ExecutorError: Error {
+nonisolated enum CommandError: Error {
     case failed(argv: [String], result: CommandResult)
     case executableNotFound(String)
 }
 
-extension ExecutorError: LocalizedError {
+extension CommandError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .failed(let argv, let result):
@@ -85,10 +53,10 @@ nonisolated struct ProcessRunner: CommandRunner {
     }
 
     func run(_ argv: [String]) async throws -> CommandResult {
-        guard let name = argv.first else { throw ExecutorError.executableNotFound("") }
+        guard let name = argv.first else { throw CommandError.executableNotFound("") }
         let env = await Self.resolvedEnvironment(environment)
         guard let executable = Self.resolveExecutable(name, path: env["PATH"]) else {
-            throw ExecutorError.executableNotFound(name)
+            throw CommandError.executableNotFound(name)
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)

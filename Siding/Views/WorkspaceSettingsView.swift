@@ -196,7 +196,7 @@ private struct WorkspaceConfigEditor: View {
                 case .custom:
                     TextField("前置きコマンド", text: $draft.prefix, prompt: Text("container exec -i siding-spike"))
                         .font(.body.monospaced())
-                    Text("この後ろに `sh -lc <スクリプト>` を付けて実行します。ターミナル用に `-it` を付けてください (例: `container exec -it siding-spike`)。worktree の準備など TTY のいらない実行では `-t` を外します。")
+                    Text("この後ろに `sh -lc <スクリプト> sh <引数…>` を付けて実行します。引数をそのままコンテナの中のコマンドに渡すもの (`docker exec` など) を指定してください。`ssh` のように引数をつなげてシェルで解釈し直すものには対応していません。ターミナル用に `-it` を付けてください (例: `container exec -it siding-spike`)。worktree の準備など TTY のいらない実行では `-t` を外します。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
