@@ -15,6 +15,8 @@ enum FindingSheet: Identifiable {
     case reply(FindingDecision, draft: String?)
     /// 差分ビューから、指摘ではないスレッド (他の人のスレッドなど) への返信
     case threadReply(ReviewThread)
+    /// 自分の未送信のコメント (積んだ指摘、返信) の編集。`body` は今の本文 (初期値にする)
+    case editComment(commentID: String, body: String, title: String, location: String)
 
     var id: String {
         switch self {
@@ -22,6 +24,7 @@ enum FindingSheet: Identifiable {
         case .dismiss(let finding): "dismiss-\(finding.id)"
         case .reply(let decision, _): "reply-\(decision.finding.id)"
         case .threadReply(let thread): "thread-reply-\(thread.id)"
+        case .editComment(let commentID, _, _, _): "edit-\(commentID)"
         }
     }
 }
@@ -80,6 +83,19 @@ struct FindingActionHandler {
 
     func reply(to decision: FindingDecision, draft: String?) {
         present(.reply(decision, draft: draft))
+    }
+
+    /// 積んだ指摘の本文を編集する
+    func editQueued(_ decision: FindingDecision) {
+        guard decision.state == .queued, let commentID = decision.commentID else { return }
+        present(.editComment(commentID: commentID, body: decision.postedBody ?? "", title: decision.finding.title,
+                             location: decision.finding.locationLabel))
+    }
+
+    /// 送信済みの指摘のスレッドにある、自分の未送信の返信を編集する
+    func editReply(_ comment: ReviewComment, in decision: FindingDecision) {
+        present(.editComment(commentID: comment.id, body: comment.body, title: decision.finding.title,
+                             location: decision.finding.locationLabel))
     }
 
     /// 依頼文を Claude のターミナルに送って、行動ログに残す。送れたら true

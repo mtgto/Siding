@@ -1,10 +1,15 @@
 // Swift (Siding/Models/DiffPayload.swift) とやりとりするデータの型。形を変えるときは両方を揃えること
 
 export interface CommentPayload {
+  id: string;
   author: string | null;
   bodyHTML: string;
   createdAt: string;
   isPending: boolean;
+  /** 自分の未送信のコメントで、編集できる */
+  canEdit: boolean;
+  /** 自分の未送信の返信で、削除できる (スレッドの最初のコメントは積んだ指摘なので、指摘リストの「取り消す」で外す) */
+  canDelete: boolean;
   url: string;
 }
 
@@ -74,5 +79,7 @@ export type OutgoingMessage =
   | { type: 'findingAction'; id: string; action: FindingAction }
   | { type: 'setThreadResolved'; threadId: string; resolved: boolean }
   | { type: 'replyToThread'; threadId: string }
+  | { type: 'editComment'; commentId: string }
+  | { type: 'deleteComment'; commentId: string }
   | { type: 'openURL'; url: string }
   | { type: 'error'; message: string };

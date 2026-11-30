@@ -42,7 +42,7 @@ struct ReviewWindow: View {
     /// 差分の範囲を切り替えられなかった理由 (アラートで出す)
     @State private var rangeErrorMessage: String?
     /// 差分ビューのスレッドを解決済みにする・未解決に戻すのに失敗したとき
-    @State private var threadResolveError: (title: String, message: String)?
+    @State private var threadActionError: (title: String, message: String)?
     /// 差分ビューで「下書きで返信…」にしているスレッド
     @State private var shownReplyDrafts: Set<String> = []
 
@@ -223,6 +223,11 @@ struct ReviewWindow: View {
                     initialText: nil,
                     send: { body in try await replyToThread(thread.id, body: body, headSHA: session.detail?.headSHA ?? "") },
                     afterWrite: { await refreshAfterWrite(session) })
+            } else if case .editComment(let commentID, let body, let title, let location) = sheet {
+                ReplySheet(
+                    title: title, location: location, initialText: body, actionLabel: "更新する",
+                    send: { body in try await editPendingComment(commentID, body: body, in: session) },
+                    afterWrite: { await refreshAfterWrite(session) })
             } else if let findingList {
                 switch sheet {
                 case .queue(let finding):
@@ -235,7 +240,7 @@ struct ReviewWindow: View {
                     ReplySheet(list: findingList, decision: decision, draft: draft, headSHA: session.detail?.headSHA ?? "") {
                         await refreshAfterWrite(session)
                     }
-                case .threadReply:
+                case .threadReply, .editComment:
                     EmptyView()
                 }
             }
@@ -249,10 +254,27 @@ struct ReviewWindow: View {
             web.onReplyToThread = { threadID in
                 // Siding が送った指摘のスレッドなら、指摘リストの「返信…」と同じシート (下書きを初期値にする)
                 if let findingList, let decision = findingList.submittedDecision(forThread: threadID) {
-                    findingSheet = .reply(decision, draft: findingList.latestFinding(for: decision).replyDraft)
+                    findingSheet = .reply(decision, draft: findingList.unansweredReplyDraft(for: decision))
                 } else if let thread = session.threads.first(where: { $0.id == threadID }) {
                     findingSheet = .threadReply(thread)
                 }
+            }
+            web.onEditComment = { commentID in
+                guard let thread = session.threads.first(where: { $0.comments.contains { $0.id == commentID } }),
+                      let comment = FindingList.pendingComment(commentID, in: [thread])
+                else { return }
+                // 積んだ指摘のコメントなら、指摘リストの「編集…」と同じ見出しにする
+                if let decision = findingList?.queued.first(where: { $0.commentID == commentID }) {
+                    findingSheet = .editComment(commentID: commentID, body: decision.postedBody ?? comment.body,
+                                                title: decision.finding.title, location: decision.finding.locationLabel)
+                } else {
+                    findingSheet = .editComment(commentID: commentID, body: comment.body,
+                                                title: "\(thread.comments.first?.authorLogin ?? "(不明)") のスレッドのコメントを編集",
+                                                location: thread.locationLabel)
+                }
+            }
+            web.onDeleteComment = { commentID in
+                Task { await deletePendingComment(commentID, in: session) }
             }
             web.onSetThreadResolved = { threadID, resolved in
                 Task { await setThreadResolved(threadID, resolved: resolved, in: session) }
@@ -286,10 +308,10 @@ struct ReviewWindow: View {
             guard let old, let new, old != new else { return }
             Task { await checkForUpdates(session) }
         }
-        .alert(threadResolveError?.title ?? "", isPresented: Binding(get: { threadResolveError != nil }, set: { if !$0 { threadResolveError = nil } })) {
+        .alert(threadActionError?.title ?? "", isPresented: Binding(get: { threadActionError != nil }, set: { if !$0 { threadActionError = nil } })) {
             Button("OK") {}
         } message: {
-            Text(threadResolveError?.message ?? "")
+            Text(threadActionError?.message ?? "")
         }
         .alert("差分の範囲を切り替えられませんでした", isPresented: Binding(get: { rangeErrorMessage != nil }, set: { if !$0 { rangeErrorMessage = nil } })) {
             Button("OK") {}
@@ -445,6 +467,34 @@ struct ReviewWindow: View {
         }
     }
 
+    /// 自分の未送信のコメントの本文を直す (指摘リストと差分ビューの「編集…」から)
+    private func editPendingComment(_ commentID: String, body: String, in session: ReviewSession) async throws {
+        if let findingList {
+            try await findingList.editPendingComment(commentID, body: body)
+        } else {
+            guard FindingList.pendingComment(commentID, in: session.threads) != nil else { throw FindingListError.commentNotPending }
+            guard let api = Self.makeAPI() else { throw FindingListError.noToken }
+            try await api.updateComment(id: commentID, body: body)
+        }
+    }
+
+    /// 差分ビューの返信の「削除」。指摘リストの「削除」と同じく確認せずに消し、スレッドを取り直して描き直す。
+    /// 失敗しても描き直して、押せなくなったボタンを元に戻す
+    private func deletePendingComment(_ commentID: String, in session: ReviewSession) async {
+        do {
+            if let findingList {
+                try await findingList.deletePendingComment(commentID)
+            } else {
+                guard FindingList.pendingComment(commentID, in: session.threads) != nil else { throw FindingListError.commentNotPending }
+                guard let api = Self.makeAPI() else { throw FindingListError.noToken }
+                try await api.deleteComment(id: commentID)
+            }
+        } catch {
+            threadActionError = ("返信を削除できませんでした", error.localizedDescription)
+        }
+        await refreshAfterWrite(session, rerenderOnFailure: true)
+    }
+
     /// 差分ビューのスレッドの解決ボタン。確認せずにすぐ GitHub に反映し (指摘リストのボタンと同じ)、スレッドを取り直して描き直す。
     /// 失敗しても描き直して、押せなくなったボタンを元に戻す
     private func setThreadResolved(_ threadID: String, resolved: Bool, in session: ReviewSession) async {
@@ -456,7 +506,7 @@ struct ReviewWindow: View {
                 try await api.setResolved(threadID: threadID, resolved: resolved)
             }
         } catch {
-            threadResolveError = (resolved ? "解決済みにできませんでした" : "未解決に戻せませんでした", error.localizedDescription)
+            threadActionError = (resolved ? "解決済みにできませんでした" : "未解決に戻せませんでした", error.localizedDescription)
         }
         // 取り直せなくても、押せなくなったボタンを戻すために描き直す
         await refreshAfterWrite(session, rerenderOnFailure: true)

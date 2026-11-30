@@ -24,6 +24,8 @@ nonisolated struct FindingDecision: Codable, Equatable, Sendable {
     var threadSeenAt: Date? = nil
     /// 初期値にして返信を積んだ Claude の下書き。指摘ファイルの下書きがこれと違えば「返信の下書きあり」を出す
     var answeredReplyDraft: String? = nil
+    /// `answeredReplyDraft` を初期値にして積んだ返信のコメント。これを消したら下書きをまた出す
+    var answeredReplyCommentID: String? = nil
 }
 
 /// レビュー送信時のイベント (GitHub の `PullRequestReviewEvent`)

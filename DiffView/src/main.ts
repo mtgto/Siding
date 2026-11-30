@@ -73,6 +73,8 @@ function clear() {
 const threadHandlers: ThreadHandlers = {
   setResolved: (threadId, resolved) => post({ type: 'setThreadResolved', threadId, resolved }),
   reply: (threadId) => post({ type: 'replyToThread', threadId }),
+  editComment: (commentId) => post({ type: 'editComment', commentId }),
+  deleteComment: (commentId) => post({ type: 'deleteComment', commentId }),
 };
 
 function renderLineAnnotation(threads: Annotation['threads'], findings: FindingPayload[]): HTMLElement {

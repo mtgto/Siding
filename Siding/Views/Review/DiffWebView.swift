@@ -24,6 +24,10 @@ final class DiffWebController {
     @ObservationIgnored var onSetThreadResolved: (String, Bool) -> Void = { _, _ in }
     /// スレッドの「返信…」。引数はスレッドの ID
     @ObservationIgnored var onReplyToThread: (String) -> Void = { _ in }
+    /// 自分の未送信のコメントの「編集…」。引数はコメントの node ID
+    @ObservationIgnored var onEditComment: (String) -> Void = { _ in }
+    /// 自分の未送信の返信の「削除」。引数はコメントの node ID
+    @ObservationIgnored var onDeleteComment: (String) -> Void = { _ in }
     private let receiver = MessageReceiver()
     private var isReady = false
     private var pending = PendingCalls<@MainActor () async -> Void>()
@@ -112,6 +116,10 @@ final class DiffWebController {
             }
         case "replyToThread":
             if let id = message["threadId"] as? String { onReplyToThread(id) }
+        case "editComment":
+            if let id = message["commentId"] as? String { onEditComment(id) }
+        case "deleteComment":
+            if let id = message["commentId"] as? String { onDeleteComment(id) }
         case "lineClicked":
             // 行の選択はフェーズ 3 (指摘) で使う。いまはログだけ
             Log.review.debug("line clicked \(String(describing: message), privacy: .public)")

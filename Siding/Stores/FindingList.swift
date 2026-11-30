@@ -8,15 +8,17 @@ nonisolated enum FindingListError: LocalizedError, Equatable {
     case findingGone
     case threadMissing
     case busy
+    case commentNotPending
 
     var errorDescription: String? {
         switch self {
         case .staleCommit: "古いコミットへの指摘です。Claude に再確認させてください"
         case .noToken: "GitHub のトークンが未設定です"
-        case .alreadySubmitted: "この指摘はすでに送信されています。取り消すにはブラウザで操作してください"
+        case .alreadySubmitted: "この指摘はすでに送信されています。取り消しや編集はブラウザで操作してください"
         case .findingGone: "この指摘は指摘ファイルから消えたか、すでに決定済みです"
         case .threadMissing: "GitHub にこの指摘のスレッドが見つかりません"
         case .busy: "この指摘への操作を実行中です。終わってからもう一度試してください"
+        case .commentNotPending: "このコメントは送信済みか、見つかりません。編集はブラウザで操作してください"
         }
     }
 }
@@ -410,11 +412,17 @@ final class FindingList {
         saveRecord()
     }
 
-    /// Claude の返信の下書きがあり、まだそれを初期値にして返信していない
+    /// まだそれを初期値にして返信していない Claude の返信の下書き。
+    /// 返信に使った下書きは、本文を直して積んでも出さない (Claude が書き直したら、その返信を消したらまた出す)
+    func unansweredReplyDraft(for decision: FindingDecision) -> String? {
+        guard let draft = latestFinding(for: decision).replyDraft,
+              record.decisions[decision.finding.id]?.answeredReplyDraft != draft
+        else { return nil }
+        return draft
+    }
+
     func hasUnansweredReplyDraft(_ decision: FindingDecision) -> Bool {
-        let id = decision.finding.id
-        guard let draft = latestFinding(for: decision).replyDraft else { return false }
-        return record.decisions[id]?.answeredReplyDraft != draft
+        unansweredReplyDraft(for: decision) != nil
     }
 
     /// 返信は pending review に積む (なければ head に作る。`queue` と同じ)。
@@ -429,10 +437,11 @@ final class FindingList {
         busyIDs.insert(id)
         defer { busyIDs.remove(id) }
 
-        try await Self.addPendingReply(api: api, ref: ref, threadID: thread.id, body: body, headSHA: headSHA)
+        let commentID = try await Self.addPendingReply(api: api, ref: ref, threadID: thread.id, body: body, headSHA: headSHA)
         append(.threadReplied(id: id, body: body))
         if let draft, record.decisions[id] != nil {
             record.decisions[id]?.answeredReplyDraft = draft
+            record.decisions[id]?.answeredReplyCommentID = commentID
             saveRecord()
         }
     }
@@ -453,7 +462,9 @@ final class FindingList {
     }
 
     /// 返信を pending review に積む (なければ head に作る。`queue` と同じ)。指摘ではないスレッドへの返信でも使う
-    static func addPendingReply(api: any PendingReviewAPI, ref: PRRef, threadID: String, body: String, headSHA: String) async throws {
+    /// 積んだコメントの node ID を返す
+    @discardableResult
+    static func addPendingReply(api: any PendingReviewAPI, ref: PRRef, threadID: String, body: String, headSHA: String) async throws -> String {
         let state = try await api.pendingReviewState(ref)
         let review: PendingReview
         if let existing = state.review {
@@ -461,7 +472,7 @@ final class FindingList {
         } else {
             review = try await api.createPendingReview(pullRequestID: state.pullRequestID, commitOID: headSHA)
         }
-        _ = try await api.addReply(reviewID: review.id, threadID: threadID, body: body)
+        return try await api.addReply(reviewID: review.id, threadID: threadID, body: body)
     }
 
     /// 差分ビューのスレッドが Siding の送った指摘のものなら、その決定 (返信と resolve を指摘として扱う)
@@ -469,10 +480,10 @@ final class FindingList {
         submitted.first { FollowUp.thread(for: $0, in: threads)?.id == threadID }
     }
 
-    /// Claude の返信の下書きがある送信済みの指摘のスレッド (差分ビューのボタンを「下書きで返信…」にする)
+    /// まだ返信に使っていない Claude の返信の下書きがある送信済みの指摘のスレッド (差分ビューのボタンを「下書きで返信…」にする)
     var replyDraftThreadIDs: Set<String> {
         Set(submitted.compactMap { decision in
-            latestFinding(for: decision).replyDraft == nil ? nil : FollowUp.thread(for: decision, in: threads)?.id
+            hasUnansweredReplyDraft(decision) ? FollowUp.thread(for: decision, in: threads)?.id : nil
         })
     }
 
@@ -494,6 +505,7 @@ final class FindingList {
     }
 
     /// 自分の未送信の返信だけ消す。送信済みのコメントや他人のコメントは消さない
+    /// 下書きから作った返信を消したら、その下書きをまた出す (返信シートの初期値にも使えるように)
     func deletePendingReply(_ id: String, commentID: String) async throws {
         guard !busyIDs.contains(id), let decision = record.decisions[id], decision.state == .submitted,
               let comment = FollowUp.thread(for: decision, in: threads)?.comments.first(where: { $0.id == commentID }),
@@ -504,6 +516,66 @@ final class FindingList {
         defer { busyIDs.remove(id) }
 
         try await api.deleteComment(id: commentID)
+        // 返信のコメント ID を記録していない古い記録は、どの返信を消しても下書きを戻す
+        if decision.answeredReplyDraft != nil, decision.answeredReplyCommentID.map({ $0 == commentID }) ?? true {
+            record.decisions[id]?.answeredReplyDraft = nil
+            record.decisions[id]?.answeredReplyCommentID = nil
+            saveRecord()
+        }
+    }
+
+    /// 差分ビューの返信の「削除」。送信済みの指摘のスレッドなら `deletePendingReply(_:commentID:)` と同じく扱い
+    /// (下書きから作った返信なら下書きをまた出す)、それ以外 (他の人のスレッドなど) は自分の未送信のコメントだけ消す
+    func deletePendingComment(_ commentID: String) async throws {
+        guard let thread = threads.first(where: { $0.comments.contains { $0.id == commentID } }),
+              Self.pendingComment(commentID, in: [thread]) != nil
+        else { throw FindingListError.commentNotPending }
+        if let decision = submittedDecision(forThread: thread.id) {
+            guard !busyIDs.contains(decision.finding.id) else { throw FindingListError.busy }
+            try await deletePendingReply(decision.finding.id, commentID: commentID)
+            return
+        }
+        guard let api = makeAPI() else { throw FindingListError.noToken }
+        try await api.deleteComment(id: commentID)
+    }
+
+    /// 自分の未送信のコメントの本文を直す。積んだ指摘のコメントなら `editQueued(_:body:)` と同じく記録も直す。
+    /// 送信済みのコメントや他人のコメントは直さない (指摘リストと差分ビューの「編集…」から)
+    func editPendingComment(_ commentID: String, body: String) async throws {
+        if let decision = record.decisions.values.first(where: { $0.state == .queued && $0.commentID == commentID }) {
+            try await editQueued(decision.finding.id, body: body)
+            return
+        }
+        guard Self.pendingComment(commentID, in: threads) != nil else { throw FindingListError.commentNotPending }
+        guard let api = makeAPI() else { throw FindingListError.noToken }
+        try await api.updateComment(id: commentID, body: body)
+    }
+
+    /// 積んだ指摘の本文を直す。コメントがまだ同じ pending review にあるときだけ (ブラウザなどで送信済みなら公開コメントを書き換えない)
+    func editQueued(_ id: String, body: String) async throws {
+        guard !busyIDs.contains(id) else { throw FindingListError.busy }
+        guard let decision = record.decisions[id], decision.state == .queued, let commentID = decision.commentID else {
+            throw FindingListError.findingGone
+        }
+        guard let api = makeAPI() else { throw FindingListError.noToken }
+        busyIDs.insert(id)
+        defer { busyIDs.remove(id) }
+
+        let state = try await api.pendingReviewState(ref)
+        guard let reviewID = decision.reviewID, state.review?.id == reviewID else {
+            record.decisions[id]?.state = .submitted
+            saveRecord()
+            throw FindingListError.alreadySubmitted
+        }
+        try await api.updateComment(id: commentID, body: body)
+        record.decisions[id]?.postedBody = body
+        saveRecord()
+        append(.findingEdited(id: id, before: decision.postedBody ?? "", after: body))
+    }
+
+    /// `threads` にある自分の未送信のコメント
+    static func pendingComment(_ commentID: String, in threads: [ReviewThread]) -> ReviewComment? {
+        threads.lazy.flatMap(\.comments).first { $0.id == commentID && $0.isMine && $0.isPending }
     }
 
     // MARK: - Private

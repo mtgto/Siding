@@ -5,10 +5,12 @@ function formatDate(iso: string): string {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('ja-JP');
 }
 
-/** スレッドへの操作 (Swift の setThreadResolved / replyToThread) */
+/** スレッドへの操作 (Swift の setThreadResolved / replyToThread / editComment / deleteComment) */
 export interface ThreadHandlers {
   setResolved(threadId: string, resolved: boolean): void;
   reply(threadId: string): void;
+  editComment(commentId: string): void;
+  deleteComment(commentId: string): void;
 }
 
 /** スレッドの下に出す返信ボタンの文言。出さないときは null */
@@ -58,6 +60,35 @@ function renderThread(thread: ThreadPayload, handlers: ThreadHandlers): HTMLElem
     // GitHub がサニタイズ済みの HTML (bodyHTML) なのでそのまま入れる
     body.innerHTML = comment.bodyHTML;
     item.append(header, body);
+    if (comment.canEdit) {
+      // スレッドの返信・解決ボタンと同じく、本文の下に置く
+      const actions = document.createElement('div');
+      actions.className = 'comment-actions';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = '編集…';
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        // シートは Swift 側で開く
+        handlers.editComment(comment.id);
+      });
+      actions.appendChild(button);
+      if (comment.canDelete) {
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = '削除';
+        remove.addEventListener('click', (event) => {
+          event.stopPropagation();
+          // 消せたら Swift がスレッドを取り直して描き直すので、それまでは押せなくする
+          remove.disabled = true;
+          button.disabled = true;
+          remove.textContent = '削除中…';
+          handlers.deleteComment(comment.id);
+        });
+        actions.append(' ', remove);
+      }
+      item.appendChild(actions);
+    }
     details.appendChild(item);
   }
 

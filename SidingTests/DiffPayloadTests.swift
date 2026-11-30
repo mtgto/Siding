@@ -33,6 +33,29 @@ struct DiffPayloadTests {
         #expect(!ThreadPayload.from(pending).canResolve)
     }
 
+    @Test func onlyMyPendingCommentsCanBeEdited() throws {
+        func comment(_ id: String, mine: Bool, pending: Bool) -> ReviewComment {
+            ReviewComment(id: id, authorLogin: nil, bodyHTML: "", createdAt: Date(timeIntervalSince1970: 0),
+                          url: URL(string: "https://github.com/o/r/pull/1")!, isPending: pending, isMine: mine)
+        }
+        let payload = ThreadPayload.from(ReviewThread(
+            id: "t", path: "a.rb", line: 3, originalLine: 3, diffSide: .right, isResolved: false, isOutdated: false,
+            comments: [comment("sent", mine: true, pending: false), comment("other", mine: false, pending: true),
+                       comment("mine", mine: true, pending: true)]))
+        #expect(payload.comments.map(\.canEdit) == [false, false, true])
+        #expect(payload.comments.map(\.canDelete) == [false, false, true])
+        let json = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+        #expect(json.contains(#""id":"mine""#))
+        #expect(json.contains(#""canEdit":true"#))
+
+        // 積んだ指摘 (スレッドの最初のコメント) は編集できるが、ここでは消さない
+        let queued = ThreadPayload.from(ReviewThread(
+            id: "q", path: "a.rb", line: 3, originalLine: 3, diffSide: .right, isResolved: false, isOutdated: false,
+            comments: [comment("finding", mine: true, pending: true)]))
+        #expect(queued.comments.map(\.canEdit) == [true])
+        #expect(queued.comments.map(\.canDelete) == [false])
+    }
+
     @Test func marksThreadsWithReplyDrafts() throws {
         let file = FilePayload(path: "a.rb", previousPath: nil, baseContent: nil, headContent: "x",
                                threads: [ThreadPayload.from(thread(id: "a", line: 1)), ThreadPayload.from(thread(id: "b", line: 2))],

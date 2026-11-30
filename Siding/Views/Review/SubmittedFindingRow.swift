@@ -9,12 +9,13 @@ struct SubmittedFindingRow: View {
     let thread: ReviewThread?
     let headSHA: String?
     let isBusy: Bool
-    /// Claude の返信の下書きがあり、まだそれで返信していない
-    let hasUnansweredReplyDraft: Bool
+    /// まだ返信に使っていない Claude の返信の下書き (返信に使ったものは出さない)
+    let replyDraft: String?
     let isExpanded: Bool
     let canAskClaude: Bool
     let reply: () -> Void
     let setResolved: (Bool) -> Void
+    let editComment: (ReviewComment) -> Void
     let deleteComment: (ReviewComment) -> Void
     let askReplyDraft: (URL) -> Void
 
@@ -77,7 +78,7 @@ struct SubmittedFindingRow: View {
             if followUp.codeChanged && followUp.state != .codeChanged {
                 Badge(text: "コード変更あり", color: .orange)
             }
-            if hasUnansweredReplyDraft {
+            if replyDraft != nil {
                 Badge(text: "返信の下書きあり", color: .teal)
             }
         }
@@ -99,7 +100,7 @@ struct SubmittedFindingRow: View {
                 }
             }
             .padding(.top, 4)
-            if let draft = latest.replyDraft {
+            if let draft = replyDraft {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Claude の返信の下書き")
                         .font(.caption.weight(.semibold))
@@ -115,7 +116,7 @@ struct SubmittedFindingRow: View {
             }
             if !isBusy {
                 HStack {
-                    Button(latest.replyDraft == nil ? "返信…" : "下書きで返信…", action: reply)
+                    Button(replyDraft == nil ? "返信…" : "下書きで返信…", action: reply)
                     Button(thread.isResolved ? "未解決に戻す" : "解決済みにする") { setResolved(!thread.isResolved) }
                     Menu {
                         if let url = thread.comments.first?.url {
@@ -153,18 +154,23 @@ struct SubmittedFindingRow: View {
                     .foregroundStyle(.secondary)
                 if comment.isMine && comment.isPending {
                     Badge(text: "未送信", color: .purple)
-                    Spacer(minLength: 4)
-                    if !isBusy {
-                        Button("削除") { deleteComment(comment) }
-                            .controlSize(.mini)
-                            .help("pending review からこの返信を消す")
-                    }
                 }
             }
             Text(comment.body)
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+            // 指摘の行と同じく、ボタンは本文の下に並べる
+            if comment.isMine && comment.isPending && !isBusy {
+                HStack {
+                    Button("編集…") { editComment(comment) }
+                        .help("pending review に積んだこの返信を直す")
+                    Button("削除") { deleteComment(comment) }
+                        .help("pending review からこの返信を消す")
+                }
+                .controlSize(.mini)
+                .padding(.top, 2)
+            }
         }
         .padding(6)
         .frame(maxWidth: .infinity, alignment: .leading)

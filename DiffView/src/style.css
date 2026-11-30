@@ -205,7 +205,8 @@ a {
   border-top: 1px solid var(--border);
 }
 .finding-actions button,
-.thread-actions button {
+.thread-actions button,
+.comment-actions button {
   font:
     12px -apple-system,
     sans-serif;
@@ -217,13 +218,17 @@ a {
   border: 1px solid var(--border);
 }
 .finding-actions button:hover:not(:disabled),
-.thread-actions button:hover:not(:disabled) {
+.thread-actions button:hover:not(:disabled),
+.comment-actions button:hover:not(:disabled) {
   border-color: var(--accent);
 }
 .finding-actions button:disabled,
 .thread-actions button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+.comment-actions {
+  padding-top: 4px;
 }
 .finding-actions .finding-toggle {
   border: none;

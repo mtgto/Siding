@@ -27,6 +27,8 @@ nonisolated protocol PendingReviewAPI: Sendable {
     /// 積んだコメントの node ID を返す (`ReviewComment.id` と同じ種類)
     func addThread(reviewID: String, comment: NewReviewComment) async throws -> String
     func deleteComment(id: String) async throws
+    /// 積んだコメントの本文を書き換える
+    func updateComment(id: String, body: String) async throws
     /// 既存のスレッドへの返信を pending review に積む。積んだコメントの node ID を返す
     func addReply(reviewID: String, threadID: String, body: String) async throws -> String
     /// resolve / unresolve は pending review と関係なく即時に反映される
@@ -59,6 +61,12 @@ nonisolated extension ReviewClient: PendingReviewAPI {
         let data = try await graphQL(GraphQLRequest(query: Self.deleteCommentDocument, variables: DeleteCommentVariables(id: id)),
                                      operation: "deletePullRequestReviewComment")
         try Self.checked("deletePullRequestReviewComment") { try Self.parseMutation(data) }
+    }
+
+    func updateComment(id: String, body: String) async throws {
+        let data = try await graphQL(GraphQLRequest(query: Self.updateCommentDocument, variables: UpdateCommentVariables(pullRequestReviewCommentId: id, body: body)),
+                                     operation: "updatePullRequestReviewComment")
+        try Self.checked("updatePullRequestReviewComment") { try Self.parseMutation(data) }
     }
 
     func addReply(reviewID: String, threadID: String, body: String) async throws -> String {
@@ -198,6 +206,14 @@ nonisolated extension ReviewClient: PendingReviewAPI {
     }
     """
 
+    private static let updateCommentDocument = """
+    mutation($pullRequestReviewCommentId: ID!, $body: String!) {
+      updatePullRequestReviewComment(input: {pullRequestReviewCommentId: $pullRequestReviewCommentId, body: $body}) {
+        pullRequestReviewComment { id }
+      }
+    }
+    """
+
     private static let addReplyDocument = """
     mutation($pullRequestReviewId: ID!, $pullRequestReviewThreadId: ID!, $body: String!) {
       addPullRequestReviewThreadReply(input: {pullRequestReviewId: $pullRequestReviewId,
@@ -268,6 +284,11 @@ private nonisolated struct ReplyVariables: Encodable, Sendable {
 private nonisolated struct ThreadIDVariables: Encodable, Sendable { let threadId: String }
 
 private nonisolated struct DeleteCommentVariables: Encodable, Sendable { let id: String }
+
+private nonisolated struct UpdateCommentVariables: Encodable, Sendable {
+    let pullRequestReviewCommentId: String
+    let body: String
+}
 
 private nonisolated struct SubmitReviewVariables: Encodable, Sendable {
     let pullRequestReviewId: String

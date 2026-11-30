@@ -144,17 +144,19 @@ struct FindingsListView: View {
     private func submittedRow(_ decision: FindingDecision) -> some View {
         let id = decision.finding.id
         let latest = list.latestFinding(for: decision)
+        let replyDraft = list.unansweredReplyDraft(for: decision)
         return SubmittedFindingRow(
             decision: decision, latest: latest, followUp: list.followUp(for: decision),
             thread: FollowUp.thread(for: decision, in: list.threads), headSHA: actions.headSHA,
-            isBusy: list.busyIDs.contains(id), hasUnansweredReplyDraft: list.hasUnansweredReplyDraft(decision),
+            isBusy: list.busyIDs.contains(id), replyDraft: replyDraft,
             isExpanded: selection == id, canAskClaude: actions.canAskClaude,
-            reply: { actions.reply(to: decision, draft: latest.replyDraft) },
+            reply: { actions.reply(to: decision, draft: replyDraft) },
             setResolved: { resolved in
                 write(failure: resolved ? "解決済みにできませんでした" : "未解決に戻せませんでした") {
                     try await list.setResolved(id, resolved: resolved)
                 }
             },
+            editComment: { comment in actions.editReply(comment, in: decision) },
             deleteComment: { comment in
                 write(failure: "返信を削除できませんでした") {
                     try await list.deletePendingReply(id, commentID: comment.id)
@@ -182,7 +184,8 @@ struct FindingsListView: View {
     private func decidedRow(_ decision: FindingDecision) -> some View {
         DecidedRow(
             decision: decision, isBusy: list.busyIDs.contains(decision.finding.id),
-            isExpanded: selection == decision.finding.id
+            isExpanded: selection == decision.finding.id,
+            edit: { actions.editQueued(decision) }
         ) { undo(decision) }
             .contextMenu { CopyFindingIDButton(id: decision.finding.id) }
             .modifier(SelectableRow(isSelected: selection == decision.finding.id) { select(decision.finding.id) })
@@ -368,51 +371,64 @@ private struct DecidedRow: View {
     let isBusy: Bool
     /// 選んでいる行は省略せずに出し、「取り消す」も出す
     let isExpanded: Bool
+    /// 積んだ指摘の本文を編集する
+    let edit: () -> Void
     let undo: () -> Void
 
     var body: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    SeverityBadge(severity: decision.finding.severity)
-                    Text(titleWithID: decision.finding)
-                        .lineLimit(isExpanded ? nil : 2)
-                        .fixedSize(horizontal: false, vertical: isExpanded)
-                }
-                Text(verbatim: decision.finding.locationLabel)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                switch decision.state {
-                case .queued, .submitted:
-                    // 送信済みは SubmittedFindingRow で出すので、ここに来るのは未送信だけ
-                    Badge(text: "未送信", color: .purple)
-                    if let body = decision.postedBody {
-                        Text(body)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(isExpanded ? nil : 3)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        SeverityBadge(severity: decision.finding.severity)
+                        Text(titleWithID: decision.finding)
+                            .lineLimit(isExpanded ? nil : 2)
                             .fixedSize(horizontal: false, vertical: isExpanded)
-                            .textSelection(.enabled)
                     }
-                case .dismissed:
-                    if let reason = decision.dismissReason {
-                        Text("理由: \(reason)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    Text(verbatim: decision.finding.locationLabel)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    switch decision.state {
+                    case .queued, .submitted:
+                        // 送信済みは SubmittedFindingRow で出すので、ここに来るのは未送信だけ
+                        Badge(text: "未送信", color: .purple)
+                        if let body = decision.postedBody {
+                            Text(body)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(isExpanded ? nil : 3)
+                                .fixedSize(horizontal: false, vertical: isExpanded)
+                                .textSelection(.enabled)
+                        }
+                    case .dismissed:
+                        if let reason = decision.dismissReason {
+                            Text("理由: \(reason)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                }
+                Spacer(minLength: 4)
+                if isBusy {
+                    ProgressView().controlSize(.small)
                 }
             }
-            Spacer(minLength: 4)
-            if isBusy {
-                ProgressView().controlSize(.small)
-            } else if isExpanded {
-                Button("取り消す", action: undo)
-                    .controlSize(.small)
-                    .help(decision.state == .queued ? "pending review から外して未決に戻す" : "未決に戻す")
+            // 未決の行と同じく、ボタンは本文の下に並べる
+            if isExpanded && !isBusy {
+                HStack {
+                    if decision.state == .queued {
+                        Button("編集…", action: edit)
+                            .help("pending review に積んだ本文を直す")
+                    }
+                    Button("取り消す", action: undo)
+                        .help(decision.state == .queued ? "pending review から外して未決に戻す" : "未決に戻す")
+                }
+                .controlSize(.small)
             }
         }
+        .padding(.vertical, isExpanded ? 4 : 0)
     }
 }
 

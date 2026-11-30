@@ -108,10 +108,11 @@ struct DismissFindingSheet: View {
     }
 }
 
-/// スレッドへの返信を書いて pending review に積むシート
+/// スレッドへの返信を書いて pending review に積むシート。積んだコメントの編集にも使う
 struct ReplySheet: View {
     let title: String
     let location: String
+    let actionLabel: String
     /// 積む。引数は本文
     let send: (String) async throws -> Void
     /// 積んだあとに呼ぶ。スレッドを取り直して差分を描き直す
@@ -122,10 +123,11 @@ struct ReplySheet: View {
     @State private var isWorking = false
     @State private var errorMessage: String?
 
-    init(title: String, location: String, initialText: String?,
+    init(title: String, location: String, initialText: String?, actionLabel: String = "pending review に積む",
          send: @escaping (String) async throws -> Void, afterWrite: @escaping () async -> Void) {
         self.title = title
         self.location = location
+        self.actionLabel = actionLabel
         self.send = send
         self.afterWrite = afterWrite
         _replyBody = State(initialValue: initialText ?? "")
@@ -160,7 +162,7 @@ struct ReplySheet: View {
                 Spacer()
                 Button("キャンセル", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("pending review に積む") { reply() }
+                Button(actionLabel) { reply() }
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent)
                     .disabled(isWorking || replyBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

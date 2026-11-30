@@ -5,20 +5,28 @@ import Foundation
 // encode(to:) を自前で書いて null を出力する。
 
 nonisolated struct CommentPayload: Encodable, Equatable, Sendable {
+    let id: String
     let author: String?
     let bodyHTML: String
     let createdAt: Date
     let isPending: Bool
+    /// 自分の未送信のコメントで、編集できる
+    let canEdit: Bool
+    /// 自分の未送信の返信で、削除できる (スレッドの最初のコメントは積んだ指摘なので、指摘リストの「取り消す」で外す)
+    let canDelete: Bool
     let url: URL
 
-    enum CodingKeys: String, CodingKey { case author, bodyHTML, createdAt, isPending, url }
+    enum CodingKeys: String, CodingKey { case id, author, bodyHTML, createdAt, isPending, canEdit, canDelete, url }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
         try container.encode(author, forKey: .author)
         try container.encode(bodyHTML, forKey: .bodyHTML)
         try container.encode(createdAt.formatted(.iso8601), forKey: .createdAt)
         try container.encode(isPending, forKey: .isPending)
+        try container.encode(canEdit, forKey: .canEdit)
+        try container.encode(canDelete, forKey: .canDelete)
         try container.encode(url.absoluteString, forKey: .url)
     }
 }
@@ -52,9 +60,11 @@ nonisolated struct ThreadPayload: Encodable, Equatable, Sendable {
     static func from(_ thread: ReviewThread) -> ThreadPayload {
         ThreadPayload(id: thread.id, side: thread.diffSide, line: thread.line, isResolved: thread.isResolved,
                       isOutdated: thread.isOutdated, canResolve: thread.comments.contains { !$0.isPending },
-                      comments: thread.comments.map {
-                          CommentPayload(author: $0.authorLogin, bodyHTML: $0.bodyHTML, createdAt: $0.createdAt,
-                                         isPending: $0.isPending, url: $0.url)
+                      comments: thread.comments.enumerated().map { index, comment in
+                          let canEdit = comment.isMine && comment.isPending
+                          return CommentPayload(id: comment.id, author: comment.authorLogin, bodyHTML: comment.bodyHTML,
+                                                createdAt: comment.createdAt, isPending: comment.isPending, canEdit: canEdit,
+                                                canDelete: canEdit && index > 0, url: comment.url)
                       })
     }
 

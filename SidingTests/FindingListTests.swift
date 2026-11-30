@@ -10,6 +10,7 @@ final class FakePendingReviewAPI: PendingReviewAPI {
         case create(pullRequestID: String, commitOID: String)
         case addThread(reviewID: String, comment: NewReviewComment)
         case delete(id: String)
+        case update(id: String, body: String)
         case submit(PendingReviewState, event: ReviewEvent, body: String)
         case reply(reviewID: String, threadID: String, body: String)
         case resolve(threadID: String, resolved: Bool)
@@ -66,6 +67,10 @@ final class FakePendingReviewAPI: PendingReviewAPI {
 
     func deleteComment(id: String) async throws {
         received.withLock { $0.append(.delete(id: id)) }
+    }
+
+    func updateComment(id: String, body: String) async throws {
+        received.withLock { $0.append(.update(id: id, body: body)) }
     }
 
     func addReply(reviewID: String, threadID: String, body: String) async throws -> String {
@@ -744,12 +749,29 @@ struct FindingListTests {
         // 下書きを初期値にした返信を積んだら、その下書きは返信済み (記録に残るので開き直しても同じ)
         try await list.reply("f1", body: "書き換えた返信", headSHA: head, draft: "下書き 1")
         #expect(!list.hasUnansweredReplyDraft(decision))
+        #expect(list.unansweredReplyDraft(for: decision) == nil)
+        #expect(list.replyDraftThreadIDs.isEmpty)
         #expect(FindingRecordStore.load(from: recordURL).decisions["f1"]?.answeredReplyDraft == "下書き 1")
+
+        // 下書きから作った返信を消したら、下書きをまた出す (ほかの返信を消しても出さない)
+        list.reconcile(
+            threads: [fullThread("T1", comments: [
+                comment("C-a.swift", mine: true), comment("C-reply", mine: true, pending: true),
+                comment("C-plain", mine: true, pending: true),
+            ])],
+            fetchedAt: Date(timeIntervalSince1970: 0))
+        try await list.deletePendingReply("f1", commentID: "C-plain")
+        #expect(list.unansweredReplyDraft(for: decision) == nil)
+        try await list.deletePendingReply("f1", commentID: "C-reply")
+        #expect(api.calls.last == .delete(id: "C-reply"))
+        #expect(list.unansweredReplyDraft(for: decision) == "下書き 1")
+        #expect(FindingRecordStore.load(from: recordURL).decisions["f1"]?.answeredReplyDraft == nil)
 
         // Claude が新しい下書きを書いたら、また未返信
         drafted["reply_draft"] = "下書き 2"
         list.ingest(file([drafted]))
-        #expect(list.hasUnansweredReplyDraft(decision))
+        #expect(list.unansweredReplyDraft(for: decision) == "下書き 2")
+        #expect(list.replyDraftThreadIDs == ["T1"])
     }
 
     @Test func replyWithoutDraftKeepsDraftUnanswered() async throws {
@@ -913,6 +935,95 @@ struct FindingListTests {
         try await list.deletePendingReply("f1", commentID: "unknown")
         #expect(api.calls.count == callCount)
         try await list.deletePendingReply("f1", commentID: "R-mine")
+        #expect(api.calls.last == .delete(id: "R-mine"))
+    }
+
+    @Test func editQueuedUpdatesCommentAndRecord() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1")]))
+        try await list.queue("f1", body: "前", headSHA: head)
+        try await list.editQueued("f1", body: "後")
+        #expect(api.calls.last == .update(id: "C-a.swift", body: "後"))
+        #expect(list.record.decisions["f1"]?.postedBody == "後")
+        #expect(list.record.decisions["f1"]?.state == .queued)
+        #expect(FindingRecordStore.load(from: recordURL).decisions["f1"]?.postedBody == "後")
+        let row = try #require(logRows("finding_edited").last)
+        #expect(row["before"] as? String == "前")
+        #expect(row["after"] as? String == "後")
+        #expect(list.busyIDs.isEmpty)
+    }
+
+    @Test func editQueuedAfterExternalSubmitDoesNotUpdate() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1")]))
+        try await list.queue("f1", body: "前", headSHA: head)
+        // ブラウザでレビューを送信した (pending review がない)
+        api.setState(PendingReviewState(pullRequestID: "PR1", review: nil))
+        await #expect(throws: FindingListError.alreadySubmitted) { try await list.editQueued("f1", body: "後") }
+        #expect(!api.calls.contains { if case .update = $0 { true } else { false } })
+        #expect(list.record.decisions["f1"]?.state == .submitted)
+        #expect(list.record.decisions["f1"]?.postedBody == "前")
+    }
+
+    @Test func editPendingCommentRoutesQueuedFindingsAndRejectsSentComments() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.ingest(file([entry("f2", path: "b.swift")]))
+        try await list.queue("f2", body: "前", headSHA: head)
+        list.reconcile(threads: [fullThread("T1", comments: [
+            comment("C-a.swift", mine: true), comment("R-other", pending: true),
+            comment("R-sent", mine: true), comment("R-mine", mine: true, pending: true),
+        ]), fullThread("T2", path: "b.swift", comments: [comment("C-b.swift", mine: true, pending: true)])],
+        fetchedAt: Date(timeIntervalSince1970: 0))
+
+        await #expect(throws: FindingListError.commentNotPending) { try await list.editPendingComment("R-other", body: "x") }
+        await #expect(throws: FindingListError.commentNotPending) { try await list.editPendingComment("R-sent", body: "x") }
+        await #expect(throws: FindingListError.commentNotPending) { try await list.editPendingComment("unknown", body: "x") }
+        #expect(!api.calls.contains { if case .update = $0 { true } else { false } })
+
+        try await list.editPendingComment("R-mine", body: "返信")
+        #expect(api.calls.last == .update(id: "R-mine", body: "返信"))
+        // 積んだ指摘のコメントは、記録の本文も直す
+        try await list.editPendingComment("C-b.swift", body: "後")
+        #expect(api.calls.last == .update(id: "C-b.swift", body: "後"))
+        #expect(list.record.decisions["f2"]?.postedBody == "後")
+    }
+
+    @Test func deletePendingCommentFromDiffViewRestoresDraftAndRejectsSentComments() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        try await submitted(list, ids: ["f1": "a.swift"])
+        var drafted = entry("f1", path: "a.swift")
+        drafted["reply_draft"] = "下書き"
+        list.ingest(file([drafted]))
+        list.reconcile(threads: [fullThread("T1", comments: [comment("C-a.swift", mine: true)])],
+                       fetchedAt: Date(timeIntervalSince1970: 0))
+        try await list.reply("f1", body: "返信", headSHA: head, draft: "下書き")
+        list.reconcile(threads: [
+            fullThread("T1", comments: [comment("C-a.swift", mine: true), comment("C-reply", mine: true, pending: true)]),
+            fullThread("T-other", comments: [comment("C-other"), comment("R-sent", mine: true),
+                                             comment("R-mine", mine: true, pending: true)]),
+        ], fetchedAt: Date(timeIntervalSince1970: 0))
+        let decision = try #require(list.submitted.first)
+        #expect(list.unansweredReplyDraft(for: decision) == nil)
+
+        await #expect(throws: FindingListError.commentNotPending) { try await list.deletePendingComment("R-sent") }
+        await #expect(throws: FindingListError.commentNotPending) { try await list.deletePendingComment("C-other") }
+        #expect(!api.calls.contains { if case .delete = $0 { true } else { false } })
+
+        // 指摘のスレッドの返信は指摘リストの「削除」と同じ (下書きがまた出る)
+        try await list.deletePendingComment("C-reply")
+        #expect(api.calls.last == .delete(id: "C-reply"))
+        #expect(list.unansweredReplyDraft(for: decision) == "下書き")
+        // 他の人のスレッドへの自分の返信
+        try await list.deletePendingComment("R-mine")
         #expect(api.calls.last == .delete(id: "R-mine"))
     }
 
