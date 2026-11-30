@@ -40,6 +40,8 @@ struct FileTreeView: View {
                 TreeRow(node: node, commentCounts: commentCounts, collapsed: $collapsed)
             }
         }
+        // Xcode のナビゲータに近い詰まった行にする (システムのサイドバーサイズ「中」だと行が高い)
+        .environment(\.sidebarRowSize, .small)
         .navigationSplitViewColumnWidth(min: 220, ideal: 280)
     }
 }
