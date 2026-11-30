@@ -45,17 +45,7 @@ final class WorkspaceConfigStore {
     private static func load(from defaults: UserDefaults) -> [UUID: WorkspaceConfig] {
         guard let data = defaults.data(forKey: key) else { return [:] }
         do {
-            // 1 件読めないだけで全部の置き場所を失わないよう、1 件ずつ読んで、読めないものは捨てる
-            let results = try JSONDecoder().decode([DecodeResult].self, from: data)
-            var list: [WorkspaceConfig] = []
-            for result in results {
-                switch result.value {
-                case .success(let config):
-                    list.append(config)
-                case .failure(let error):
-                    Log.store.error("skipped a config in \(key, privacy: .public): \(String(describing: error), privacy: .public)")
-                }
-            }
+            let list = try JSONDecoder().decode([WorkspaceConfig].self, from: data)
             return Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         } catch {
             Log.store.error("failed to decode \(key, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -70,14 +60,5 @@ final class WorkspaceConfigStore {
         } catch {
             Log.store.error("failed to encode \(Self.key, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
-    }
-}
-
-/// 配列の要素を 1 件ずつ読んだ結果
-private nonisolated struct DecodeResult: Decodable {
-    let value: Result<WorkspaceConfig, any Error>
-
-    init(from decoder: any Decoder) throws {
-        value = Result { try WorkspaceConfig(from: decoder) }
     }
 }

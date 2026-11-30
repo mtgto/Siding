@@ -151,20 +151,4 @@ struct WorkspaceConfigTests {
         #expect(try json(.kubernetes(context: "c", namespace: "n", pod: "p", container: "app")) == #"{"kubernetes":{"container":"app","context":"c","namespace":"n","pod":"p"}}"#)
         #expect(try json(.container(engine: .docker, name: "x")) == #"{"container":{"engine":"docker","name":"x"}}"#)
     }
-
-    @Test func skipsUnreadableConfigsAndKeepsOthers() throws {
-        let defaults = makeDefaults()
-        let id1 = UUID(), id2 = UUID()
-        let saved = """
-        [
-          {"id":"\(id1)","name":"不明","repository":"a/b","location":{"unknown":{}},"repositoryPath":"/work","workRoot":"/siding"},
-          {"id":"\(id2)","name":"手元","repository":"a/b","location":{"local":{}},"repositoryPath":"/r","workRoot":"/w"}
-        ]
-        """
-        defaults.set(Data(saved.utf8), forKey: "WorkspaceConfigs")
-        let store = WorkspaceConfigStore(defaults: defaults)
-        // 読めない置き場所だけが捨てられて、ほかの置き場所は残る
-        #expect(store.config(id: id1) == nil)
-        #expect(store.config(id: id2)?.location == .local)
-    }
 }
