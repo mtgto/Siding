@@ -4,10 +4,13 @@ import SwiftUI
 import Testing
 
 // 参照画像は開発に使う Mac で記録してコミットし、その Mac でだけ比べる (CI はフォントの描画などが違うので比べない)。
+// スナップショットテストは VRT テストプランで動かし、Default テストプラン (CI も使う) からは除く。
 // 撮り直すときは SNAPSHOT_TESTING_RECORD=failed (xcodebuild なら TEST_RUNNER_SNAPSHOT_TESTING_RECORD=failed) で実行する
 
-/// スナップショットテストを動かすか。CI では TEST_RUNNER_SIDING_SKIP_SNAPSHOT_TESTS=1 を付けて飛ばす
-nonisolated let snapshotTestsEnabled = ProcessInfo.processInfo.environment["SIDING_SKIP_SNAPSHOT_TESTS"] == nil
+extension Tag {
+    /// スナップショットテスト。テストプランはこのタグで VRT とそれ以外を分ける
+    @Tag static var snapshot: Self
+}
 
 /// 参照画像を置くディレクトリ (`<リポジトリ>/Snapshots`)。
 /// SidingTests の下に置くと、フォルダごと同期しているテストターゲットのリソースにコピーされるため外に置く

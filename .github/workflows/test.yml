@@ -39,9 +39,6 @@ jobs:
       with:
         persist-credentials: false
     - name: test
-      # スナップショットテストは開発に使う Mac でだけ比べる (SidingTests/Snapshots/SnapshotSupport.swift)
-      env:
-        TEST_RUNNER_SIDING_SKIP_SNAPSHOT_TESTS: '1'
       run: |
         xcodebuild -project Siding.xcodeproj -scheme Siding -destination 'platform=macOS' DEVELOPMENT_TEAM= -skipPackagePluginValidation -resultBundlePath test.xcresult test | xcbeautify
     - uses: mtgto/xcresult-summary@v1.0.2

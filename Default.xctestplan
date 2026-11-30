@@ -1,0 +1,35 @@
+{
+  "configurations" : [
+    {
+      "id" : "5ED1633A-515A-4E29-99E8-48009A101F7C",
+      "name" : "Test Scheme Action",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "performanceAntipatternCheckerEnabled" : true,
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:Siding.xcodeproj",
+      "identifier" : "A10000000000000000000100",
+      "name" : "Siding"
+    },
+    "testInteropMode" : "complete"
+  },
+  "testTargets" : [
+    {
+      "skippedTags" : {
+        "tags" : [
+          ".snapshot"
+        ]
+      },
+      "target" : {
+        "containerPath" : "container:Siding.xcodeproj",
+        "identifier" : "A10000000000000000000200",
+        "name" : "SidingTests"
+      }
+    }
+  ],
+  "version" : 1
+}

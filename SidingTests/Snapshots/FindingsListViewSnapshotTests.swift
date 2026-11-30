@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import Siding
 
-@Suite(.enabled(if: snapshotTestsEnabled))
+@Suite(.tags(.snapshot))
 struct FindingsListViewSnapshotTests {
     private let head = "head0000"
     private let dir = URL.temporaryDirectory.appending(path: "siding-snapshot-\(UUID().uuidString)")
