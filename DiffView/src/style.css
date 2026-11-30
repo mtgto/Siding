@@ -145,6 +145,11 @@ a {
 .finding-header {
   line-height: 1.6;
 }
+.finding-id {
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
 .finding-title {
   font-weight: 600;
 }

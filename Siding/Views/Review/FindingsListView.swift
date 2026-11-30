@@ -117,7 +117,11 @@ struct FindingsListView: View {
         }
         .padding(.vertical, isSelected ? 4 : 0)
         .contextMenu {
-            if !isBusy { actions(for: finding, isStale: isStale) }
+            if !isBusy {
+                actions(for: finding, isStale: isStale)
+                Divider()
+            }
+            CopyFindingIDButton(id: finding.id)
         }
     }
 
@@ -157,6 +161,7 @@ struct FindingsListView: View {
                 }
             },
             askReplyDraft: { url in actions.requestReplyDraft(latest, commentURL: url) })
+            .contextMenu { CopyFindingIDButton(id: id) }
             .modifier(SelectableRow(isSelected: selection == id) { select(id) })
             .id(id)
     }
@@ -179,6 +184,7 @@ struct FindingsListView: View {
             decision: decision, isBusy: list.busyIDs.contains(decision.finding.id),
             isExpanded: selection == decision.finding.id
         ) { undo(decision) }
+            .contextMenu { CopyFindingIDButton(id: decision.finding.id) }
             .modifier(SelectableRow(isSelected: selection == decision.finding.id) { select(decision.finding.id) })
             .id(decision.finding.id)
     }
@@ -254,7 +260,7 @@ private struct FindingSummary: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 SeverityBadge(severity: finding.severity)
-                Text(finding.title)
+                Text(titleWithID: finding)
                     .lineLimit(isExpanded ? nil : 2)
                     .fixedSize(horizontal: false, vertical: isExpanded)
             }
@@ -369,7 +375,7 @@ private struct DecidedRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     SeverityBadge(severity: decision.finding.severity)
-                    Text(decision.finding.title)
+                    Text(titleWithID: decision.finding)
                         .lineLimit(isExpanded ? nil : 2)
                         .fixedSize(horizontal: false, vertical: isExpanded)
                 }
@@ -459,6 +465,29 @@ private struct ProblemBanner: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(.orange.opacity(0.1))
+    }
+}
+
+extension Text {
+    /// タイトルの後ろに指摘の ID (f1 など) を薄く付ける (GitHub の「タイトル #123」と同じ並び)。
+    /// Claude と相談するときに指摘を指せるようにする。1 つの Text にして、タイトルが折り返しても ID が末尾に続くようにする
+    init(titleWithID finding: Finding) {
+        let id = Text(verbatim: finding.id)
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+        self.init("\(finding.title) \(id)")
+    }
+}
+
+/// 右クリックのメニューの「ID をコピー」
+struct CopyFindingIDButton: View {
+    let id: String
+
+    var body: some View {
+        Button("ID “\(id)” をコピー") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(id, forType: .string)
+        }
     }
 }
 
