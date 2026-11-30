@@ -61,9 +61,9 @@ struct FindingsSourceTests {
 
     @Test func factoryPicksSourceAndInterval() {
         #expect(FindingsSources.make(config: config(), ref: ref, runner: FakeRunner(stdout: "")) is LocalFindingsSource)
-        let custom = config(location: .custom(prefix: "container exec -i x"))
-        #expect(FindingsSources.make(config: custom, ref: ref, runner: FakeRunner(stdout: "")) is CommandFindingsSource)
+        let container = config(location: .container(engine: .docker, name: "x"))
+        #expect(FindingsSources.make(config: container, ref: ref, runner: FakeRunner(stdout: "")) is CommandFindingsSource)
         #expect(FindingsSources.pollInterval(for: .local) == .seconds(1))
-        #expect(FindingsSources.pollInterval(for: .custom(prefix: "x")) == .seconds(3))
+        #expect(FindingsSources.pollInterval(for: .container(engine: .docker, name: "x")) == .seconds(3))
     }
 }

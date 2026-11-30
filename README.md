@@ -25,7 +25,7 @@ make diffview
 
 設定 (⌘,) の「Claude」タブでリポジトリ (`owner/name`) ごとにチェックアウトの置き場所を設定すると、レビューウィンドウの下部にその PR 専用の Claude Code のターミナルが出る。
 
-- 置き場所はローカル / Kubernetes (`kubectl exec`) / カスタムの前置きコマンド (`container exec -it <コンテナ名>` など) から選ぶ
+- 置き場所はローカル / Kubernetes (`kubectl exec`) / コンテナ (Docker・Podman・[apple/container](https://github.com/apple/container) の `exec`) から選ぶ
 - 同じリポジトリに複数の置き場所 (ローカルと Pod など) を設定できる。その場合は PR を開くたびにどれで起動するかを選ぶ (前回使ったものが既定のボタンになる)。セッションは置き場所ごとに別々に記録する
 - PR ごとの git worktree を `<作業ディレクトリ>/<owner>/<name>/pr-<番号>/worktree` に作る (リポジトリの外。作業中のチェックアウトは触らない)
 - 初めて開くと `claude --session-id` でレビューを依頼し、2 回目以降は `--resume` で同じ会話に戻る

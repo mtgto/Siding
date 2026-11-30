@@ -4,13 +4,31 @@ import Foundation
 /// パスはどれもコマンドが実行される側 (ローカルなら Mac、Pod なら Pod の中) のパス。
 /// 同じリポジトリをローカルと Pod の両方に clone していることがあるので、1 つのリポジトリに複数持てる
 nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
-    enum Location: Codable, Hashable, Sendable {
+    enum Location: Hashable, Sendable {
         /// Mac のローカルディスク
         case local
         /// `kubectl exec` で入る Pod
         case kubernetes(context: String, namespace: String, pod: String, container: String?)
-        /// 利用者が書いた前置きコマンド (`container exec -i siding-spike` など)。前置き + `sh -lc <script> sh <arguments...>` で実行する。引数をそのまま渡すコマンドに限る (ssh は不可)
-        case custom(prefix: String)
+        /// `docker exec` などで入るコンテナ
+        case container(engine: ContainerEngine, name: String)
+    }
+
+    /// コンテナを操作するコマンド。どれも `<コマンド> exec [-i] [-t] <コンテナ名> <コマンド…>` の形で実行する
+    enum ContainerEngine: String, Codable, CaseIterable, Sendable {
+        case docker, podman
+        /// apple/container
+        case container
+
+        /// 実行するコマンドの名前
+        var command: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .docker: "Docker"
+            case .podman: "Podman"
+            case .container: "apple/container"
+            }
+        }
     }
 
     /// 置き場所ごとの ID。Claude のセッションの記録のキーに使う
@@ -94,8 +112,96 @@ nonisolated extension WorkspaceConfig.Location {
         switch self {
         case .local: "ローカル"
         case .kubernetes: "Kubernetes"
-        case .custom: "カスタム"
+        case .container: "コンテナ"
         }
+    }
+
+    /// コンテナ名として使えるか。`-` で始まる名前は `exec` のオプションとして読まれるので弾く
+    static func isValidContainerName(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix("-") && !name.contains(where: \.isWhitespace)
+    }
+}
+
+/// 保存形式は Swift が enum に合成する形 (`{"kubernetes": {"context": ...}}` など) と同じ。
+/// 前置きコマンドを自由に書けたころの `{"custom": {"prefix": ...}}` も、コンテナを指すものなら読む
+nonisolated extension WorkspaceConfig.Location: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case local, kubernetes, container, custom
+    }
+
+    private enum KubernetesKeys: String, CodingKey {
+        case context, namespace, pod, container
+    }
+
+    private enum ContainerKeys: String, CodingKey {
+        case engine, name
+    }
+
+    private enum CustomKeys: String, CodingKey {
+        case prefix
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard c.allKeys.count == 1, let key = c.allKeys.first else {
+            throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "置き場所の種類がひとつではありません"))
+        }
+        switch key {
+        case .local:
+            self = .local
+        case .kubernetes:
+            let k = try c.nestedContainer(keyedBy: KubernetesKeys.self, forKey: .kubernetes)
+            self = .kubernetes(
+                context: try k.decode(String.self, forKey: .context),
+                namespace: try k.decode(String.self, forKey: .namespace),
+                pod: try k.decode(String.self, forKey: .pod),
+                container: try k.decodeIfPresent(String.self, forKey: .container)
+            )
+        case .container:
+            let k = try c.nestedContainer(keyedBy: ContainerKeys.self, forKey: .container)
+            self = .container(
+                engine: try k.decode(WorkspaceConfig.ContainerEngine.self, forKey: .engine),
+                name: try k.decode(String.self, forKey: .name)
+            )
+        case .custom:
+            let k = try c.nestedContainer(keyedBy: CustomKeys.self, forKey: .custom)
+            let prefix = try k.decode(String.self, forKey: .prefix)
+            guard let location = Self.migrating(prefix: prefix) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .prefix, in: k, debugDescription: "コンテナを指していない前置きコマンドは読めません: \(prefix)")
+            }
+            self = location
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .local:
+            // 合成される形と同じく空のオブジェクト ({"local": {}}) にする
+            _ = c.nestedContainer(keyedBy: CodingKeys.self, forKey: .local)
+        case .kubernetes(let context, let namespace, let pod, let container):
+            var k = c.nestedContainer(keyedBy: KubernetesKeys.self, forKey: .kubernetes)
+            try k.encode(context, forKey: .context)
+            try k.encode(namespace, forKey: .namespace)
+            try k.encode(pod, forKey: .pod)
+            try k.encodeIfPresent(container, forKey: .container)
+        case .container(let engine, let name):
+            var k = c.nestedContainer(keyedBy: ContainerKeys.self, forKey: .container)
+            try k.encode(engine, forKey: .engine)
+            try k.encode(name, forKey: .name)
+        }
+    }
+
+    /// 前置きコマンドが `<docker | podman | container> exec <-i や -t> <コンテナ名>` の形なら、コンテナの置き場所にする
+    static func migrating(prefix: String) -> Self? {
+        let words = prefix.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard words.count >= 3, let engine = WorkspaceConfig.ContainerEngine(rawValue: words[0]), words[1] == "exec",
+              let name = words.last, isValidContainerName(name)
+        else { return nil }
+        let ttyFlags: Set = ["-i", "-t", "-it", "-ti", "--interactive", "--tty"]
+        guard words.dropFirst(2).dropLast().allSatisfy(ttyFlags.contains) else { return nil }
+        return .container(engine: engine, name: name)
     }
 }
 
@@ -119,22 +225,8 @@ nonisolated extension WorkspaceConfig.Location {
             var argv = ["kubectl", "--context", context, "-n", namespace, "exec", interactive ? "-it" : "-i", pod]
             if let container { argv += ["-c", container] }
             return argv + ["--", "sh"] + shellArguments
-        case .custom(let prefix):
-            // 前置きは利用者が書いた信頼できる値なので、空白で分けるだけにする。-it は利用者がターミナル用に書く。
-            // 前置きのコマンドは、後ろの引数をそのまま (つなげてシェルで解釈し直さずに) 実行するもの (`docker exec` など) に限る。
-            // `ssh` のように引数をつなげてリモートのシェルに渡すものでは、位置パラメータが分割されて壊れる
-            // TTY なしで実行するとき (worktree の準備など) は、TTY を要求すると失敗したり出力に CR が混ざったりするので -t を外す
-            var words = prefix.split(whereSeparator: \.isWhitespace).map(String.init)
-            if !interactive {
-                words = words.compactMap { word in
-                    switch word {
-                    case "-it", "-ti": "-i"
-                    case "-t", "--tty": nil
-                    default: word
-                    }
-                }
-            }
-            return words + ["sh"] + shellArguments
+        case .container(let engine, let name):
+            return [engine.command, "exec", interactive ? "-it" : "-i", name, "sh"] + shellArguments
         }
     }
 }

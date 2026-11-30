@@ -57,7 +57,7 @@ nonisolated enum FindingsSources {
     static func make(config: WorkspaceConfig, ref: PRRef, runner: any CommandRunner) -> any FindingsSource {
         switch config.location {
         case .local: LocalFindingsSource(path: config.findingsPath(ref))
-        case .kubernetes, .custom: CommandFindingsSource(config: config, ref: ref, runner: runner)
+        case .kubernetes, .container: CommandFindingsSource(config: config, ref: ref, runner: runner)
         }
     }
 
@@ -65,7 +65,7 @@ nonisolated enum FindingsSources {
     static func pollInterval(for location: WorkspaceConfig.Location) -> Duration {
         switch location {
         case .local: .seconds(1)
-        case .kubernetes, .custom: .seconds(3)
+        case .kubernetes, .container: .seconds(3)
         }
     }
 }

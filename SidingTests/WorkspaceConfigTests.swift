@@ -46,7 +46,7 @@ struct WorkspaceConfigTests {
                 repositoryPath: "/app", workRoot: "/data/siding", setupCommand: nil
             ),
             WorkspaceConfig(
-                repository: "a/custom", location: .custom(prefix: "container exec -i siding-spike"),
+                repository: "a/container", location: .container(engine: .container, name: "siding-spike"),
                 repositoryPath: "/work", workRoot: "/siding", setupCommand: nil
             ),
         ]
@@ -94,10 +94,10 @@ struct WorkspaceConfigTests {
 
     @Test func decodesConfigsSavedBeforeLocationsHadIDs() throws {
         let defaults = makeDefaults()
-        let legacy = #"[{"repository":"mtgto\/macSKK","location":{"custom":{"prefix":"container exec -it x"}},"repositoryPath":"\/root\/macSKK","workRoot":"\/root\/siding"}]"#
+        let legacy = #"[{"repository":"mtgto\/Siding","location":{"local":{}},"repositoryPath":"\/root\/Siding","workRoot":"\/root\/siding"}]"#
         defaults.set(Data(legacy.utf8), forKey: "WorkspaceConfigs")
-        let config = try #require(WorkspaceConfigStore(defaults: defaults).configs(for: "mtgto/macSKK").first)
-        #expect(config.name == "カスタム")
+        let config = try #require(WorkspaceConfigStore(defaults: defaults).configs(for: "mtgto/Siding").first)
+        #expect(config.name == "ローカル")
         #expect(config.workRoot == "/root/siding")
         // 付けた id は保存されて、次に読んでも同じ (セッションの記録のキーに使うため)
         #expect(WorkspaceConfigStore(defaults: defaults).config(id: config.id) == config)
@@ -121,10 +121,81 @@ struct WorkspaceConfigTests {
         #expect(draft.config == nil)
         draft.pod = "foo-0"
         #expect(draft.config?.location == .kubernetes(context: "ctx", namespace: "ns", pod: "foo-0", container: nil))
-        draft.kind = .custom
+        draft.kind = .container
         #expect(draft.config == nil)
-        draft.prefix = "container exec -it x"
-        #expect(draft.config?.location == .custom(prefix: "container exec -it x"))
+        draft.engine = .podman
+        draft.containerName = " siding-dev "
+        #expect(draft.config?.location == .container(engine: .podman, name: "siding-dev"))
+        // exec のオプションとして読まれる名前は受け付けない
+        draft.containerName = "--privileged"
+        #expect(draft.config == nil)
+    }
+
+    @Test func draftRoundTripsContainer() {
+        let config = WorkspaceConfig(
+            name: "dev", repository: "a/b", location: .container(engine: .container, name: "siding-dev"),
+            repositoryPath: "/work", workRoot: "/siding", setupCommand: nil
+        )
+        #expect(WorkspaceConfigDraft(config).config == config)
+    }
+
+    /// 保存形式は、Swift が enum に合成していた形と変わらない (保存済みの設定を読めるように)
+    @Test func encodesLocationInSynthesizedShape() throws {
+        func json(_ location: WorkspaceConfig.Location) throws -> String {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            return String(decoding: try encoder.encode(location), as: UTF8.self)
+        }
+        #expect(try json(.local) == #"{"local":{}}"#)
+        #expect(try json(.kubernetes(context: "c", namespace: "n", pod: "p", container: nil)) == #"{"kubernetes":{"context":"c","namespace":"n","pod":"p"}}"#)
+        #expect(try json(.kubernetes(context: "c", namespace: "n", pod: "p", container: "app")) == #"{"kubernetes":{"container":"app","context":"c","namespace":"n","pod":"p"}}"#)
+        #expect(try json(.container(engine: .docker, name: "x")) == #"{"container":{"engine":"docker","name":"x"}}"#)
+    }
+
+    @Test(arguments: [
+        ("container exec -it siding-spike", WorkspaceConfig.Location.container(engine: .container, name: "siding-spike")),
+        ("  docker  exec -i -t dev ", .container(engine: .docker, name: "dev")),
+        ("podman exec --interactive --tty dev", .container(engine: .podman, name: "dev")),
+        ("container exec siding-spike", .container(engine: .container, name: "siding-spike")),
+    ])
+    func migratesContainerPrefix(_ prefix: String, _ expected: WorkspaceConfig.Location) {
+        #expect(WorkspaceConfig.Location.migrating(prefix: prefix) == expected)
+    }
+
+    @Test(arguments: [
+        "",
+        "ssh host",
+        "docker exec",
+        "docker exec -it",
+        "docker exec -it -u root dev",
+        "docker run -it dev",
+        "nerdctl exec -it dev",
+        "kubectl exec -it pod-0 --",
+    ])
+    func doesNotMigrateOtherPrefixes(_ prefix: String) {
+        #expect(WorkspaceConfig.Location.migrating(prefix: prefix) == nil)
+    }
+
+    @Test func readsLegacyCustomContainerAndSkipsOthers() throws {
+        let defaults = makeDefaults()
+        let id1 = UUID(), id2 = UUID(), id3 = UUID()
+        let saved = """
+        [
+          {"id":"\(id1)","name":"spike","repository":"a/b","location":{"custom":{"prefix":"container exec -it siding-spike"}},"repositoryPath":"/work","workRoot":"/siding"},
+          {"id":"\(id2)","name":"ssh","repository":"a/b","location":{"custom":{"prefix":"ssh host"}},"repositoryPath":"/work","workRoot":"/siding"},
+          {"id":"\(id3)","name":"手元","repository":"a/b","location":{"local":{}},"repositoryPath":"/r","workRoot":"/w"}
+        ]
+        """
+        defaults.set(Data(saved.utf8), forKey: "WorkspaceConfigs")
+        let store = WorkspaceConfigStore(defaults: defaults)
+        // コンテナを指す前置きはコンテナの置き場所に変わり、読めないものだけが捨てられて、ほかの置き場所は残る
+        #expect(store.config(id: id1)?.location == .container(engine: .container, name: "siding-spike"))
+        #expect(store.config(id: id2) == nil)
+        #expect(store.config(id: id3)?.location == .local)
+        // 変換した形で保存し直している
+        let reloaded = WorkspaceConfigStore(defaults: defaults)
+        #expect(reloaded.config(id: id1) == store.config(id: id1))
+        #expect(!String(decoding: try #require(defaults.data(forKey: "WorkspaceConfigs")), as: UTF8.self).contains("custom"))
     }
 
     @Test func draftRoundTripsConfig() {

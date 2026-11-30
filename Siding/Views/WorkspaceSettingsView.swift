@@ -75,7 +75,7 @@ extension WorkspaceConfig.Location {
         switch self {
         case .local: "ローカル"
         case .kubernetes(let context, let namespace, let pod, _): "Kubernetes \(context)/\(namespace)/\(pod)"
-        case .custom(let prefix): "カスタム: \(prefix)"
+        case .container(let engine, let name): "\(engine.label) \(name)"
         }
     }
 }
@@ -83,13 +83,13 @@ extension WorkspaceConfig.Location {
 /// 編集用のフォームの値。Location の連想値を種類ごとに別の欄で持つ
 struct WorkspaceConfigDraft: Identifiable {
     enum Kind: String, CaseIterable, Identifiable {
-        case local, kubernetes, custom
+        case local, kubernetes, container
         var id: String { rawValue }
         var label: String {
             switch self {
             case .local: "ローカル"
             case .kubernetes: "Kubernetes"
-            case .custom: "カスタム"
+            case .container: "コンテナ"
             }
         }
     }
@@ -103,7 +103,8 @@ struct WorkspaceConfigDraft: Identifiable {
     var namespace = ""
     var pod = ""
     var container = ""
-    var prefix = ""
+    var engine = WorkspaceConfig.ContainerEngine.docker
+    var containerName = ""
     var repositoryPath = ""
     var workRoot = WorkspaceConfig.defaultLocalWorkRoot
     var setupCommand = ""
@@ -126,9 +127,10 @@ struct WorkspaceConfigDraft: Identifiable {
             self.namespace = namespace
             self.pod = pod
             self.container = container ?? ""
-        case .custom(let prefix):
-            kind = .custom
-            self.prefix = prefix
+        case .container(let engine, let name):
+            kind = .container
+            self.engine = engine
+            containerName = name
         }
     }
 
@@ -151,10 +153,10 @@ struct WorkspaceConfigDraft: Identifiable {
             guard !context.isEmpty, !namespace.isEmpty, !pod.isEmpty else { return nil }
             let container = Self.trimmed(container)
             location = .kubernetes(context: context, namespace: namespace, pod: pod, container: container.isEmpty ? nil : container)
-        case .custom:
-            let prefix = Self.trimmed(prefix)
-            guard !prefix.isEmpty else { return nil }
-            location = .custom(prefix: prefix)
+        case .container:
+            let name = Self.trimmed(containerName)
+            guard WorkspaceConfig.Location.isValidContainerName(name) else { return nil }
+            location = .container(engine: engine, name: name)
         }
         let setup = Self.trimmed(setupCommand)
         return WorkspaceConfig(
@@ -193,10 +195,12 @@ private struct WorkspaceConfigEditor: View {
                     TextField("namespace", text: $draft.namespace)
                     TextField("Pod", text: $draft.pod, prompt: Text("foobar-0"))
                     TextField("コンテナ", text: $draft.container, prompt: Text("省略可"))
-                case .custom:
-                    TextField("前置きコマンド", text: $draft.prefix, prompt: Text("container exec -i siding-spike"))
-                        .font(.body.monospaced())
-                    Text("この後ろに `sh -lc <スクリプト> sh <引数…>` を付けて実行します。引数をそのままコンテナの中のコマンドに渡すもの (`docker exec` など) を指定してください。`ssh` のように引数をつなげてシェルで解釈し直すものには対応していません。ターミナル用に `-it` を付けてください (例: `container exec -it siding-spike`)。worktree の準備など TTY のいらない実行では `-t` を外します。")
+                case .container:
+                    Picker("コマンド", selection: $draft.engine) {
+                        ForEach(WorkspaceConfig.ContainerEngine.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    TextField("コンテナ名", text: $draft.containerName, prompt: Text("siding-dev"))
+                    Text("`\(draft.engine.command) exec -it <コンテナ名> sh -lc …` で、動いているコンテナの中で実行します。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
