@@ -170,7 +170,7 @@ struct WorktreeManagerTests {
         @discardableResult
         func sh(_ script: String) async throws -> String {
             let result = try await runner.run(["/bin/sh", "-c", "set -e\n" + script])
-            guard result.status == 0 else { throw ExecutorError.failed(argv: ["sh"], result: result) }
+            guard result.status == 0 else { throw CommandError.failed(argv: ["sh"], result: result) }
             return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 

@@ -153,7 +153,7 @@ nonisolated enum ClaudeLauncher {
 
     /// ターミナルで実行する argv。worktree に移動してから `command` を実行する
     static func terminalArgv(config: WorkspaceConfig, ref: PRRef, command: [String]) -> [String] {
-        Executor(location: config.location).argv(
+        config.location.shellArgv(
             script: terminalScript,
             arguments: [config.worktreePath(ref)] + command,
             interactive: true

@@ -30,15 +30,13 @@ nonisolated struct WorktreeManager: Sendable {
         self.runner = runner
     }
 
-    private var executor: Executor { Executor(location: config.location) }
-
     /// PR の head を fetch し、worktree を作るか head に進める
     func prepare(_ ref: PRRef, headSHA: String) async throws -> PrepareResult {
         // `-` で始まる値などが git のオプションとして読まれないよう、commit SHA の形だけを受け付ける
         guard Self.isCommitSHA(headSHA) else {
             throw WorktreeError.failed("PR の head の commit SHA の形式が正しくありません: \(headSHA)")
         }
-        let argv = executor.argv(
+        let argv = config.location.shellArgv(
             script: Self.prepareScript, arguments: Self.prepareArguments(config: config, ref: ref, headSHA: headSHA), interactive: false)
         let result = try await runner.run(argv)
         guard result.status == 0 else {
@@ -61,7 +59,7 @@ nonisolated struct WorktreeManager: Sendable {
 
     /// worktree (指摘ファイルを含む) と PR のディレクトリを消す。指摘ファイルも消えるので、確認は呼び出し側で行う
     func remove(_ ref: PRRef) async throws {
-        let argv = executor.argv(
+        let argv = config.location.shellArgv(
             script: Self.removeScript,
             arguments: [config.repositoryPath, config.worktreePath(ref), config.prDirectory(ref)],
             interactive: false

@@ -21,7 +21,7 @@ struct FindingsSourceTests {
         let ok = CommandFindingsSource(config: config(), ref: ref, runner: FakeRunner(stdout: "{\"findings\":[]}"))
         #expect(try await ok.read() == Data("{\"findings\":[]}".utf8))
         let failing = CommandFindingsSource(config: config(), ref: ref, runner: FakeRunner(stdout: "", status: 1, stderr: "boom"))
-        await #expect(throws: ExecutorError.self) { try await failing.read() }
+        await #expect(throws: CommandError.self) { try await failing.read() }
     }
 
     @Test func commandSourcePassesPathAsArgument() async throws {

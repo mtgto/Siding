@@ -139,7 +139,7 @@ final class ClaudePane {
         )
         let argv = ClaudeLauncher.terminalArgv(config: config, ref: ref, command: command)
         guard let name = argv.first, let executable = ProcessRunner.resolveExecutable(name, path: env["PATH"]) else {
-            state = .failed(ExecutorError.executableNotFound(argv.first ?? "").localizedDescription)
+            state = .failed(CommandError.executableNotFound(argv.first ?? "").localizedDescription)
             return
         }
 
