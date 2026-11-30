@@ -39,13 +39,11 @@ nonisolated struct CommandFindingsSource: FindingsSource {
         self.runner = runner
     }
 
-    static func script(path: String) -> String {
-        let quoted = ShellQuote.quote(path)
-        return "if [ -e \(quoted) ]; then cat \(quoted); else exit \(missingStatus); fi"
-    }
+    /// $1 の指摘ファイルを出力する。なければ `missingStatus` で終わる
+    static let script = #"if [ -e "$1" ]; then cat -- "$1"; else exit \#(missingStatus); fi"#
 
     func read() async throws -> Data? {
-        let argv = executor.argv(script: Self.script(path: path), interactive: false)
+        let argv = executor.argv(script: Self.script, arguments: [path], interactive: false)
         let result = try await runner.run(argv)
         switch result.status {
         case 0: return Data(result.stdout.utf8)

@@ -11,48 +11,51 @@ struct ExecutorTests {
         "line1\nline2",
         "",
         "'",
+        "-n",
+        "$(echo injected)",
     ])
-    func quotesSingleQuotesAndSpaces(_ value: String) async throws {
-        let result = try await runner.run(["/bin/sh", "-c", "printf %s " + ShellQuote.quote(value)])
+    func argumentsAreNotInterpretedByShell(_ value: String) async throws {
+        let argv = Executor(location: .local).argv(script: #"printf %s "$1""#, arguments: [value], interactive: false)
+        let result = try await runner.run(argv)
         #expect(result.status == 0)
         #expect(result.stdout == value)
     }
 
     @Test func localArgvUsesLoginShell() {
         let executor = Executor(location: .local)
-        #expect(executor.argv(script: "echo hi", interactive: false) == ["/bin/sh", "-lc", "echo hi"])
-        #expect(executor.argv(script: "echo hi", interactive: true) == ["/bin/sh", "-lc", "echo hi"])
+        #expect(executor.argv(script: "echo hi", interactive: false) == ["/bin/sh", "-lc", "echo hi", "sh"])
+        #expect(executor.argv(script: "echo \"$1\"", arguments: ["a b"], interactive: true) == ["/bin/sh", "-lc", "echo \"$1\"", "sh", "a b"])
     }
 
     @Test func kubernetesArgvWithAndWithoutContainer() {
         let withContainer = Executor(location: .kubernetes(context: "ctx", namespace: "ns", pod: "foo-0", container: "app"))
         #expect(withContainer.argv(script: "ls", interactive: true) == [
-            "kubectl", "--context", "ctx", "-n", "ns", "exec", "-it", "foo-0", "-c", "app", "--", "sh", "-lc", "ls",
+            "kubectl", "--context", "ctx", "-n", "ns", "exec", "-it", "foo-0", "-c", "app", "--", "sh", "-lc", "ls", "sh",
         ])
         let withoutContainer = Executor(location: .kubernetes(context: "ctx", namespace: "ns", pod: "foo-0", container: nil))
-        #expect(withoutContainer.argv(script: "ls", interactive: false) == [
-            "kubectl", "--context", "ctx", "-n", "ns", "exec", "-i", "foo-0", "--", "sh", "-lc", "ls",
+        #expect(withoutContainer.argv(script: "ls", arguments: ["/a b"], interactive: false) == [
+            "kubectl", "--context", "ctx", "-n", "ns", "exec", "-i", "foo-0", "--", "sh", "-lc", "ls", "sh", "/a b",
         ])
     }
 
     @Test func customPrefixIsSplitOnSpaces() {
         let executor = Executor(location: .custom(prefix: "  container  exec -i siding-spike "))
         #expect(executor.argv(script: "ls", interactive: false) == [
-            "container", "exec", "-i", "siding-spike", "sh", "-lc", "ls",
+            "container", "exec", "-i", "siding-spike", "sh", "-lc", "ls", "sh",
         ])
         // 対話のときも前置きはそのまま使う (-it は利用者が書く)
         #expect(executor.argv(script: "ls", interactive: true) == [
-            "container", "exec", "-i", "siding-spike", "sh", "-lc", "ls",
+            "container", "exec", "-i", "siding-spike", "sh", "-lc", "ls", "sh",
         ])
     }
 
     @Test func customPrefixDropsTTYWhenNotInteractive() {
         // 利用者はターミナル用に -it を書く。準備などの TTY なしの実行では -t を外す
         let executor = Executor(location: .custom(prefix: "container exec -it siding-spike"))
-        #expect(executor.argv(script: "ls", interactive: false) == ["container", "exec", "-i", "siding-spike", "sh", "-lc", "ls"])
-        #expect(executor.argv(script: "ls", interactive: true) == ["container", "exec", "-it", "siding-spike", "sh", "-lc", "ls"])
+        #expect(executor.argv(script: "ls", interactive: false) == ["container", "exec", "-i", "siding-spike", "sh", "-lc", "ls", "sh"])
+        #expect(executor.argv(script: "ls", interactive: true) == ["container", "exec", "-it", "siding-spike", "sh", "-lc", "ls", "sh"])
         let other = Executor(location: .custom(prefix: "docker exec -ti -t --tty -e A=1 c"))
-        #expect(other.argv(script: "ls", interactive: false) == ["docker", "exec", "-i", "-e", "A=1", "c", "sh", "-lc", "ls"])
+        #expect(other.argv(script: "ls", interactive: false) == ["docker", "exec", "-i", "-e", "A=1", "c", "sh", "-lc", "ls", "sh"])
     }
 
     @Test func processRunnerCapturesStatusAndOutput() async throws {

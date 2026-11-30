@@ -132,12 +132,12 @@ final class ClaudePane {
         env["LANG"] = env["LANG"] ?? "ja_JP.UTF-8"
 
         let record = sessions.record(for: ref, location: config.id)
-        let script = ClaudeLauncher.command(
+        let command = ClaudeLauncher.command(
             record: record,
             systemPrompt: ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config),
             initialPrompt: ClaudeLauncher.initialPrompt(detail: detail)
         )
-        let argv = ClaudeLauncher.terminalArgv(config: config, ref: ref, script: script)
+        let argv = ClaudeLauncher.terminalArgv(config: config, ref: ref, command: command)
         guard let name = argv.first, let executable = ProcessRunner.resolveExecutable(name, path: env["PATH"]) else {
             state = .failed(ExecutorError.executableNotFound(argv.first ?? "").localizedDescription)
             return

@@ -9,7 +9,7 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
         case local
         /// `kubectl exec` で入る Pod
         case kubernetes(context: String, namespace: String, pod: String, container: String?)
-        /// 利用者が書いた前置きコマンド (`container exec -i siding-spike` など)。前置き + `sh -lc <script>` で実行する
+        /// 利用者が書いた前置きコマンド (`container exec -i siding-spike` など)。前置き + `sh -lc <script> sh <arguments...>` で実行する。引数をそのまま渡すコマンドに限る (ssh は不可)
         case custom(prefix: String)
     }
 

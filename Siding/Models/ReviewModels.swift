@@ -17,7 +17,7 @@ nonisolated struct PRRef: Hashable, Codable, Sendable {
     /// 一覧の PR の `repository` (owner/name) から作る。形式が崩れていれば nil
     init?(pullRequest: PullRequest) {
         let parts = pullRequest.repository.split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        guard parts.count == 2, Self.isValidComponent(parts[0]), Self.isValidComponent(parts[1]) else { return nil }
         self.init(owner: String(parts[0]), name: String(parts[1]), number: pullRequest.number)
     }
 
@@ -27,7 +27,7 @@ nonisolated struct PRRef: Hashable, Codable, Sendable {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let hash = text.firstIndex(of: "#"), !text.contains("://"), !text.hasPrefix("github.com") {
             let repository = text[..<hash].split(separator: "/", omittingEmptySubsequences: false)
-            guard repository.count == 2, !repository[0].isEmpty, !repository[1].isEmpty,
+            guard repository.count == 2, Self.isValidComponent(repository[0]), Self.isValidComponent(repository[1]),
                   let number = Self.number(text[text.index(after: hash)...])
             else { return nil }
             self.init(owner: String(repository[0]), name: String(repository[1]), number: number)
@@ -38,10 +38,18 @@ nonisolated struct PRRef: Hashable, Codable, Sendable {
         else { return nil }
         // "/owner/name/pull/番号/..." の先頭の空文字を除く
         let parts = Array(url.path().split(separator: "/", omittingEmptySubsequences: false).dropFirst())
-        guard parts.count >= 4, !parts[0].isEmpty, !parts[1].isEmpty, parts[2] == "pull",
+        guard parts.count >= 4, Self.isValidComponent(parts[0]), Self.isValidComponent(parts[1]), parts[2] == "pull",
               let number = Self.number(parts[3])
         else { return nil }
         self.init(owner: String(parts[0]), name: String(parts[1]), number: number)
+    }
+
+    /// owner と name に使える文字 (英数字と `.` `_` `-`) だけでできているか。
+    /// 作業ディレクトリのパス (`<workRoot>/<owner>/<name>/pr-<番号>`) に使い、PR を閉じるときはそこを `rm -rf` するので、
+    /// `..` などでディレクトリを遡れないように `.` と `..` も弾く
+    static func isValidComponent(_ text: Substring) -> Bool {
+        !text.isEmpty && text != "." && text != ".."
+            && text.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
     }
 
     /// 数字だけの正の PR 番号 (`Int("+5")` が通らないように数字以外を弾く)

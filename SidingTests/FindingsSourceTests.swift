@@ -24,15 +24,28 @@ struct FindingsSourceTests {
         await #expect(throws: ExecutorError.self) { try await failing.read() }
     }
 
-    @Test func commandSourceQuotesPath() async throws {
+    @Test func commandSourcePassesPathAsArgument() async throws {
         let runner = FakeRunner(stdout: "{}")
         let location = WorkspaceConfig.Location.kubernetes(context: "c", namespace: "n", pod: "p-0", container: nil)
         let source = CommandFindingsSource(config: config(location: location), ref: ref, runner: runner)
         _ = try await source.read()
         let argv = try #require(runner.calls.first)
         #expect(argv.first == "kubectl")
-        let quoted = ShellQuote.quote("/Users/me/it's siding/octo/app/pr-12/worktree/.siding/findings.json")
-        #expect(argv.last == "if [ -e \(quoted) ]; then cat \(quoted); else exit 3; fi")
+        #expect(Array(argv.suffix(3)) == [CommandFindingsSource.script, "sh", "/Users/me/it's siding/octo/app/pr-12/worktree/.siding/findings.json"])
+    }
+
+    @Test func commandSourceReadsRealFileWithSpecialPath() async throws {
+        // 空白・'・$( ) を含むパスでも、シェルに解釈されずに読める
+        let root = URL.temporaryDirectory.appending(path: "siding it's $(echo x) \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var config = config()
+        config.workRoot = root.path(percentEncoded: false)
+        let source = CommandFindingsSource(config: config, ref: ref, runner: ProcessRunner(environment: ProcessInfo.processInfo.environment))
+        #expect(try await source.read() == nil)
+        let file = config.findingsPath(ref)
+        try FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: URL(filePath: file))
+        #expect(try await source.read() == Data("{}".utf8))
     }
 
     @Test func localSourceReadsAndReturnsNilWhenMissing() async throws {

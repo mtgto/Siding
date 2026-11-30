@@ -1,21 +1,31 @@
 import Foundation
 
 /// シェルスクリプトを「ローカルでそのまま」か「前置きコマンド (`kubectl exec ...` など) を付けて」実行する argv を組み立てる。
-/// Swift の並行処理の `Executor` プロトコルと同じ名前だが、このモジュールの中ではこちらが優先される
+/// Swift の並行処理の `Executor` プロトコルと同じ名前だが、このモジュールの中ではこちらが優先される。
+///
+/// スクリプトは中身の変わらない文字列にし、パスやプロンプトなどの値は `arguments` で渡す。
+/// 値は `sh -lc <script> sh <arguments...>` の位置パラメータ ($1 以降) になるので、シェルに解釈されない
 nonisolated struct Executor: Sendable {
     let location: WorkspaceConfig.Location
 
-    /// - Parameter interactive: ターミナルで使う (TTY が必要) とき true
-    func argv(script: String, interactive: Bool) -> [String] {
+    /// - Parameters:
+    ///   - script: 実行するスクリプト。値を埋め込まず、`"$1"` などで `arguments` を参照する
+    ///   - arguments: スクリプトの位置パラメータ ($1 以降)
+    ///   - interactive: ターミナルで使う (TTY が必要) とき true
+    func argv(script: String, arguments: [String] = [], interactive: Bool) -> [String] {
+        // $0 は sh のエラーメッセージに出る名前
+        let shellArguments = ["-lc", script, "sh"] + arguments
         switch location {
         case .local:
-            return ["/bin/sh", "-lc", script]
+            return ["/bin/sh"] + shellArguments
         case .kubernetes(let context, let namespace, let pod, let container):
             var argv = ["kubectl", "--context", context, "-n", namespace, "exec", interactive ? "-it" : "-i", pod]
             if let container { argv += ["-c", container] }
-            return argv + ["--", "sh", "-lc", script]
+            return argv + ["--", "sh"] + shellArguments
         case .custom(let prefix):
             // 前置きは利用者が書いた信頼できる値なので、空白で分けるだけにする。-it は利用者がターミナル用に書く。
+            // 前置きのコマンドは、後ろの引数をそのまま (つなげてシェルで解釈し直さずに) 実行するもの (`docker exec` など) に限る。
+            // `ssh` のように引数をつなげてリモートのシェルに渡すものでは、位置パラメータが分割されて壊れる
             // TTY なしで実行するとき (worktree の準備など) は、TTY を要求すると失敗したり出力に CR が混ざったりするので -t を外す
             var words = prefix.split(whereSeparator: \.isWhitespace).map(String.init)
             if !interactive {
@@ -27,7 +37,7 @@ nonisolated struct Executor: Sendable {
                     }
                 }
             }
-            return words + ["sh", "-lc", script]
+            return words + ["sh"] + shellArguments
         }
     }
 }
