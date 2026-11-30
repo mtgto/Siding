@@ -80,6 +80,7 @@ defaults write net.mtgto.Siding NotificationsSinceDays -int 14
 - ウィンドウを開かなくても、設定画面などで閉じた PR の worktree をまとめて削除できるようにする
 - macSKK の Ctrl+J (かな入力への切り替え) をターミナルが先に受け取って改行になる。Karabiner-Elements で Ctrl+J を「かな」キーに割り当てれば回避できる。アプリ側で直すなら `NSEvent.addLocalMonitorForEvents` で拾って `inputContext?.handleEvent` に渡す
 - `kubectl exec` 越しの起動と EKS の認証は未確認 (仕事の環境で確認する)
+- ローカル以外の置き場所では、指摘ファイルを 3 秒ごとに `kubectl exec` (などの前置きコマンド) の `cat` で読んでいて、そのたびにプロセスを起動して API サーバーへ exec の接続を張っている。これを減らしたい。案の 1 つは、exec を 1 本張りっぱなしにして、コンテナの中のスクリプトがファイルの変化 (mtime とサイズ) を見て、変わったときだけ区切り文字を付けて中身を出し、Siding がそれを読み続ける方法。接続が切れたときの張り直し、ウィンドウを閉じたときのプロセスの後始末、`stat` の書き方がイメージ (GNU / busybox) で違う点に対応が要る。なお `kubectl logs` に出るのはコンテナのメインプロセスの出力だけで、exec したプロセスの出力は出ないので使えない
 - SwiftTerm 2.0.0 が出たら依存を 2.0.0 以上に上げる
 - Claude の起動オプション (モデルなど) を選べるようにする。いまは試している間の暫定で `--model haiku` 固定 (`ClaudeLauncher.model`)
 - ターミナルのペインに、VSCode のターミナルタブのようなツールバーを付ける。worktree で新しいシェル (zsh を想定) を起動できるようにし、「レビューを依頼」ボタン (初回と同じ依頼文を今の Claude のセッションに送る。初回のレビューが途中で止まったときのやり直し用) もここに置く
