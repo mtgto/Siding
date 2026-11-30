@@ -39,23 +39,15 @@ struct ShellArgvTests {
         ])
     }
 
-    @Test func customPrefixIsSplitOnSpaces() {
-        let location: WorkspaceConfig.Location = .custom(prefix: "  container  exec -i siding-spike ")
+    @Test(arguments: WorkspaceConfig.ContainerEngine.allCases)
+    func containerArgvUsesEngineExec(_ engine: WorkspaceConfig.ContainerEngine) {
+        let location: WorkspaceConfig.Location = .container(engine: engine, name: "siding-dev")
+        #expect(location.shellArgv(script: "ls", arguments: ["/a b"], interactive: true) == [
+            engine.command, "exec", "-it", "siding-dev", "sh", "-lc", "ls", "sh", "/a b",
+        ])
+        // TTY のいらない実行 (worktree の準備など) では -t を付けない
         #expect(location.shellArgv(script: "ls", interactive: false) == [
-            "container", "exec", "-i", "siding-spike", "sh", "-lc", "ls", "sh",
+            engine.command, "exec", "-i", "siding-dev", "sh", "-lc", "ls", "sh",
         ])
-        // 対話のときも前置きはそのまま使う (-it は利用者が書く)
-        #expect(location.shellArgv(script: "ls", interactive: true) == [
-            "container", "exec", "-i", "siding-spike", "sh", "-lc", "ls", "sh",
-        ])
-    }
-
-    @Test func customPrefixDropsTTYWhenNotInteractive() {
-        // 利用者はターミナル用に -it を書く。準備などの TTY なしの実行では -t を外す
-        let location: WorkspaceConfig.Location = .custom(prefix: "container exec -it siding-spike")
-        #expect(location.shellArgv(script: "ls", interactive: false) == ["container", "exec", "-i", "siding-spike", "sh", "-lc", "ls", "sh"])
-        #expect(location.shellArgv(script: "ls", interactive: true) == ["container", "exec", "-it", "siding-spike", "sh", "-lc", "ls", "sh"])
-        let other: WorkspaceConfig.Location = .custom(prefix: "docker exec -ti -t --tty -e A=1 c")
-        #expect(other.shellArgv(script: "ls", interactive: false) == ["docker", "exec", "-i", "-e", "A=1", "c", "sh", "-lc", "ls", "sh"])
     }
 }

@@ -9,8 +9,26 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
         case local
         /// `kubectl exec` で入る Pod
         case kubernetes(context: String, namespace: String, pod: String, container: String?)
-        /// 利用者が書いた前置きコマンド (`container exec -i siding-spike` など)。前置き + `sh -lc <script> sh <arguments...>` で実行する。引数をそのまま渡すコマンドに限る (ssh は不可)
-        case custom(prefix: String)
+        /// `docker exec` などで入るコンテナ
+        case container(engine: ContainerEngine, name: String)
+    }
+
+    /// コンテナを操作するコマンド。どれも `<コマンド> exec [-i] [-t] <コンテナ名> <コマンド…>` の形で実行する
+    enum ContainerEngine: String, Codable, CaseIterable, Sendable {
+        case docker, podman
+        /// apple/container
+        case container
+
+        /// 実行するコマンドの名前
+        var command: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .docker: "Docker"
+            case .podman: "Podman"
+            case .container: "apple/container"
+            }
+        }
     }
 
     /// 置き場所ごとの ID。Claude のセッションの記録のキーに使う
@@ -94,8 +112,13 @@ nonisolated extension WorkspaceConfig.Location {
         switch self {
         case .local: "ローカル"
         case .kubernetes: "Kubernetes"
-        case .custom: "カスタム"
+        case .container: "コンテナ"
         }
+    }
+
+    /// コンテナ名として使えるか。`-` で始まる名前は `exec` のオプションとして読まれるので弾く
+    static func isValidContainerName(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix("-") && !name.contains(where: \.isWhitespace)
     }
 }
 
@@ -119,22 +142,8 @@ nonisolated extension WorkspaceConfig.Location {
             var argv = ["kubectl", "--context", context, "-n", namespace, "exec", interactive ? "-it" : "-i", pod]
             if let container { argv += ["-c", container] }
             return argv + ["--", "sh"] + shellArguments
-        case .custom(let prefix):
-            // 前置きは利用者が書いた信頼できる値なので、空白で分けるだけにする。-it は利用者がターミナル用に書く。
-            // 前置きのコマンドは、後ろの引数をそのまま (つなげてシェルで解釈し直さずに) 実行するもの (`docker exec` など) に限る。
-            // `ssh` のように引数をつなげてリモートのシェルに渡すものでは、位置パラメータが分割されて壊れる
-            // TTY なしで実行するとき (worktree の準備など) は、TTY を要求すると失敗したり出力に CR が混ざったりするので -t を外す
-            var words = prefix.split(whereSeparator: \.isWhitespace).map(String.init)
-            if !interactive {
-                words = words.compactMap { word in
-                    switch word {
-                    case "-it", "-ti": "-i"
-                    case "-t", "--tty": nil
-                    default: word
-                    }
-                }
-            }
-            return words + ["sh"] + shellArguments
+        case .container(let engine, let name):
+            return [engine.command, "exec", interactive ? "-it" : "-i", name, "sh"] + shellArguments
         }
     }
 }
