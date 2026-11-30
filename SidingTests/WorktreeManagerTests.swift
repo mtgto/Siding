@@ -48,19 +48,37 @@ struct WorktreeManagerTests {
         ])
     }
 
-    @Test(arguments: ["", "--upload-pack=touch x", "0123456789abcdef", "g123456789abcdef0123456789abcdef01234567", "0123456789abcdef0123456789abcdef0123456\n"])
-    func prepareRejectsMalformedSHA(_ headSHA: String) async {
+    @Test func prepareRejectsMalformedSHAWithoutRunningGit() async {
         let runner = FakeRunner(stdout: "created\n")
         await #expect(throws: WorktreeError.self) {
-            try await WorktreeManager(config: config(), runner: runner).prepare(ref, headSHA: headSHA)
+            try await WorktreeManager(config: config(), runner: runner).prepare(ref, headSHA: "--upload-pack=touch x")
         }
         #expect(runner.calls.isEmpty)
     }
 
-    @Test func acceptsSHA1AndSHA256() {
-        #expect(WorktreeManager.isCommitSHA(sha))
-        #expect(WorktreeManager.isCommitSHA(sha.uppercased()))
-        #expect(WorktreeManager.isCommitSHA(sha + "0123456789abcdef01234567"))
+    @Test(arguments: [
+        "0123456789abcdef0123456789abcdef01234567",  // SHA-1
+        "0123456789ABCDEF0123456789ABCDEF01234567",
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",  // SHA-256
+    ])
+    func isCommitSHAAcceptsHexSHA(_ text: String) {
+        #expect(WorktreeManager.isCommitSHA(text))
+    }
+
+    @Test(arguments: [
+        "",
+        "--upload-pack=touch x",
+        "0123456789abcdef",  // 短縮形
+        "0123456789abcdef0123456789abcdef0123456789abcdef",  // 40 と 64 の間
+        "g123456789abcdef0123456789abcdef01234567",
+        "0123456789abcdef0123456789abcdef0123456\n",
+        "-123456789abcdef0123456789abcdef01234567",
+        // isHexDigit は全角の 16 進数も true にするので、isASCII で弾く
+        "０123456789abcdef0123456789abcdef01234567",
+        "ａ123456789abcdef0123456789abcdef01234567",
+    ])
+    func isCommitSHARejectsOthers(_ text: String) {
+        #expect(!WorktreeManager.isCommitSHA(text))
     }
 
     @Test func prepareRunsThroughLocationPrefix() async throws {
