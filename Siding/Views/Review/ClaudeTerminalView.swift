@@ -7,17 +7,31 @@ import SwiftUI
 final class ClaudeTerminalHost: ClaudeTerminal, LocalProcessTerminalViewDelegate {
     let view: LocalProcessTerminalView
     private weak var pane: ClaudePane?
+    private var controlJMonitor: Any?
 
     init(launch: TerminalLaunch, pane: ClaudePane) {
         self.pane = pane
         view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 300))
         view.processDelegate = self
+        // SwiftTerm は Ctrl+J を入力メソッドに渡さず LF として送る。
+        // macSKK などが Ctrl+J をモード切り替えに使うので、入力メソッドにだけ渡してターミナルには送らない
+        controlJMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view] event in
+            guard let view, view.window?.firstResponder === view,
+                  event.modifierFlags.intersection([.shift, .control, .option, .command]) == .control,
+                  event.charactersIgnoringModifiers == "j" else { return event }
+            _ = view.inputContext?.handleEvent(event)
+            return nil
+        }
         view.startProcess(
             executable: launch.executable,
             args: launch.args,
             environment: launch.environment.map { "\($0.key)=\($0.value)" },
             currentDirectory: nil
         )
+    }
+
+    isolated deinit {
+        if let controlJMonitor { NSEvent.removeMonitor(controlJMonitor) }
     }
 
     func send(_ text: String) {
