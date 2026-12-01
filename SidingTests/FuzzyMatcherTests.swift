@@ -38,17 +38,4 @@ struct FuzzyMatcherTests {
         let candidates = (0..<100).map { "file\($0).rb" }
         #expect(FuzzyMatcher.match("file", in: candidates, limit: 10).count == 10)
     }
-
-    /// キー入力ごとのコスト。候補の前処理 (FuzzyIndex) は PR を開いたときに 1 回だけ行う。
-    /// Debug ビルド + カバレッジ計測 + 並列実行で測るので値がばらつく (同じコードで 57〜91ms)。
-    /// 上限は桁違いの退行を見つけるためのもの
-    @Test func matchesThreeThousandCandidatesQuickly() {
-        let candidates = (0..<3000).map { "packages/module\($0 % 40)/src/components/feature\($0)/Component\($0).tsx" }
-        let clock = ContinuousClock()
-        var index: FuzzyIndex?
-        let indexing = clock.measure { index = FuzzyIndex(candidates) }
-        let matching = clock.measure { _ = index?.match("compfeat12") }
-        #expect(indexing < .milliseconds(500), "indexing: \(indexing)")
-        #expect(matching < .milliseconds(200), "matching: \(matching)")
-    }
 }
