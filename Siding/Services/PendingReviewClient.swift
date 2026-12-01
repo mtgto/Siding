@@ -96,7 +96,7 @@ nonisolated extension ReviewClient: PendingReviewAPI {
     }
 
     /// 応答を読んで、結果をログに残す。GraphQL は errors や null の結果も HTTP 200 で返すので、成否は応答の中身で決める
-    private static func checked<T>(_ operation: String, _ parse: () throws -> T) throws -> T {
+    static func checked<T>(_ operation: String, _ parse: () throws -> T) throws -> T {
         do {
             let result = try parse()
             Log.network.info("graphql \(operation, privacy: .public) succeeded")
