@@ -41,8 +41,8 @@ struct ReviewWindow: View {
     @State private var findingSheet: FindingSheet?
     /// 差分の範囲を切り替えられなかった理由 (アラートで出す)
     @State private var rangeErrorMessage: String?
-    /// 差分ビューのスレッドを解決済みにする・未解決に戻すのに失敗したとき
-    @State private var threadActionError: (title: String, message: String)?
+    /// 差分ビューのスレッドの解決・返信の削除や、ファイルツリーの Viewed の付け外しに失敗したとき
+    @State private var actionError: (title: String, message: String)?
     /// 差分ビューで「下書きで返信…」にしているスレッド
     @State private var shownReplyDrafts: Set<String> = []
 
@@ -137,7 +137,9 @@ struct ReviewWindow: View {
     private func loaded(_ session: ReviewSession) -> some View {
         @Bindable var session = session
         return NavigationSplitView {
-            FileTreeView(tree: session.tree, commentCounts: session.commentCounts, selection: $session.selection)
+            FileTreeView(tree: session.tree, commentCounts: session.commentCounts, viewedStates: session.viewedStates,
+                         setViewed: session.canMarkViewed ? { path, viewed in Task { await setViewed(path, viewed, in: session) } } : nil,
+                         selection: $session.selection)
         } detail: {
             VStack(spacing: 0) {
                 if let banner = closedBannerText(session) {
@@ -308,10 +310,10 @@ struct ReviewWindow: View {
             guard let old, let new, old != new else { return }
             Task { await checkForUpdates(session) }
         }
-        .alert(threadActionError?.title ?? "", isPresented: Binding(get: { threadActionError != nil }, set: { if !$0 { threadActionError = nil } })) {
+        .alert(actionError?.title ?? "", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button("OK") {}
         } message: {
-            Text(threadActionError?.message ?? "")
+            Text(actionError?.message ?? "")
         }
         .alert("差分の範囲を切り替えられませんでした", isPresented: Binding(get: { rangeErrorMessage != nil }, set: { if !$0 { rangeErrorMessage = nil } })) {
             Button("OK") {}
@@ -490,7 +492,7 @@ struct ReviewWindow: View {
                 try await api.deleteComment(id: commentID)
             }
         } catch {
-            threadActionError = ("返信を削除できませんでした", error.localizedDescription)
+            actionError = ("返信を削除できませんでした", error.localizedDescription)
         }
         await refreshAfterWrite(session, rerenderOnFailure: true)
     }
@@ -506,10 +508,19 @@ struct ReviewWindow: View {
                 try await api.setResolved(threadID: threadID, resolved: resolved)
             }
         } catch {
-            threadActionError = (resolved ? "解決済みにできませんでした" : "未解決に戻せませんでした", error.localizedDescription)
+            actionError = (resolved ? "解決済みにできませんでした" : "未解決に戻せませんでした", error.localizedDescription)
         }
         // 取り直せなくても、押せなくなったボタンを戻すために描き直す
         await refreshAfterWrite(session, rerenderOnFailure: true)
+    }
+
+    /// ファイルツリーの Viewed の付け外し。失敗したらツリーの表示は元に戻る
+    private func setViewed(_ path: String, _ viewed: Bool, in session: ReviewSession) async {
+        do {
+            try await session.setViewed(path, viewed)
+        } catch {
+            actionError = (viewed ? "Viewed にできませんでした" : "Viewed を外せませんでした", ReviewSession.message(for: error))
+        }
     }
 
     /// 送信済みの指摘のスレッドの最初のコメントのコミットごとに、head までに変わったファイルを求める (「コード変更あり」の判定)
