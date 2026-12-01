@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// ターミナルで起動するプロセス
 struct TerminalLaunch: Equatable {
@@ -18,13 +19,15 @@ protocol ClaudeTerminal: AnyObject {
 }
 
 /// レビューウィンドウの下部の Claude Code セッション 1 つ分の状態。
-/// worktree の準備 → claude の起動 → 実行中 / 切断 / エラー を持つ
+/// worktree の準備 (初めて作るならチェックアウトの設定の選択) → claude の起動 → 実行中 / 切断 / エラー を持つ
 @Observable
 final class ClaudePane {
     enum State: Equatable {
         /// リポジトリの置き場所が未設定。ペインは出さない
         case notConfigured
         case preparing
+        /// worktree を初めて作る。どのチェックアウトの設定で作るかを選ぶのを待つ (chooseProfile で続ける)
+        case choosingProfile([WorkspaceConfig.CheckoutProfile])
         case running
         /// プロセスが終了した (接続が切れた場合を含む)
         case exited(Int32?)
@@ -98,8 +101,6 @@ final class ClaudePane {
         guard !Task.isCancelled else { return }
         generation += 1
         let mine = generation
-        /// stop() や後から始まった起動に追い越されていないか
-        func isCurrent() -> Bool { !Task.isCancelled && generation == mine }
 
         stopTerminal()
         state = .preparing
@@ -108,25 +109,67 @@ final class ClaudePane {
 
         // 同じ worktree で prepare が重ならないように、更新中ならその終了を待つ (結果は世代が変わったので捨てられる)
         await updateTask?.value
-        guard isCurrent() else { return }
+        guard isCurrent(mine) else { return }
 
+        if !config.checkoutProfiles.isEmpty {
+            do {
+                if try await !WorktreeManager(config: config, runner: runner).worktreeExists(ref) {
+                    // worktree をまだ作っていないので、どのディレクトリをチェックアウトするかを選んでもらう
+                    if isCurrent(mine) { state = .choosingProfile(config.checkoutProfiles) }
+                    return
+                }
+            } catch {
+                if isCurrent(mine) { state = .failed(error.localizedDescription) }
+                return
+            }
+            guard isCurrent(mine) else { return }
+        }
+        await prepareAndLaunch(config: config, directories: [], generation: mine)
+    }
+
+    /// 選んだチェックアウトの設定で worktree を作り、claude を起動する
+    /// - Parameter profile: nil ならすべてチェックアウトする
+    func chooseProfile(_ profile: WorkspaceConfig.CheckoutProfile?) async {
+        guard let config, case .choosingProfile = state, !isLocked else { return }
+        if let profile {
+            Log.worktree.info("checkout profile chosen ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) profile=\(profile.name, privacy: .public) directories=\(profile.directories.count, privacy: .public)")
+        } else {
+            Log.worktree.info("full checkout chosen ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public)")
+        }
+        generation += 1
+        let mine = generation
+        state = .preparing
+        // begin() と同じく pane が持つタスクで行い、stop() で中断・stopAndWait() で待てるようにする
+        startTask?.cancel()
+        startTask = Task { await prepareAndLaunch(config: config, directories: profile?.directories ?? [], generation: mine) }
+        await waitForStart()
+    }
+
+    /// stop() や後から始まった起動に追い越されていないか
+    private func isCurrent(_ mine: Int) -> Bool {
+        !Task.isCancelled && generation == mine
+    }
+
+    /// worktree を用意して claude を起動する (start() と chooseProfile(_:) の続き)
+    /// - Parameter directories: worktree を作るときにチェックアウトするディレクトリ。空ならすべて
+    private func prepareAndLaunch(config: WorkspaceConfig, directories: [String], generation mine: Int) async {
         do {
             let headSHA = detail.headSHA
-            _ = try await WorktreeManager(config: config, runner: runner).prepare(ref, headSHA: headSHA)
+            _ = try await WorktreeManager(config: config, runner: runner).prepare(ref, headSHA: headSHA, directories: directories)
             worktreeHeadSHA = headSHA
         } catch WorktreeError.dirty {
             // Claude が修正案を試している途中などなので、worktree は消さずにそのまま起動する
             notice = WorktreeError.dirty.localizedDescription
         } catch {
             // stop() で止められた場合は、stop() が決めた状態のままにする
-            if isCurrent() { state = .failed(error.localizedDescription) }
+            if isCurrent(mine) { state = .failed(error.localizedDescription) }
             return
         }
-        guard isCurrent() else { return }
+        guard isCurrent(mine) else { return }
 
         var env = await ProcessRunner.resolvedEnvironment(environment)
         // ウィンドウを閉じた後に起動して、同じセッションの claude が 2 つ動かないようにする
-        guard isCurrent() else { return }
+        guard isCurrent(mine) else { return }
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         env["LANG"] = env["LANG"] ?? "ja_JP.UTF-8"
@@ -269,7 +312,7 @@ final class ClaudePane {
         startTask = nil
         stopTerminal()
         switch state {
-        case .preparing, .running: state = .exited(nil)
+        case .preparing, .choosingProfile, .running: state = .exited(nil)
         case .notConfigured, .exited, .failed: break
         }
     }

@@ -88,7 +88,7 @@ struct ClaudeTerminalView: NSViewRepresentable {
     }
 }
 
-/// レビューウィンドウの下部のペイン。状態に応じてターミナル、準備中、切断、エラーを出す
+/// レビューウィンドウの下部のペイン。状態に応じてターミナル、準備中、チェックアウトの設定の選択、切断、エラーを出す
 struct ClaudePaneView: View {
     let pane: ClaudePane
 
@@ -126,6 +126,10 @@ struct ClaudePaneView: View {
             EmptyView()
         case .preparing:
             ProgressView("worktree を準備しています…")
+        case .choosingProfile(let profiles):
+            CheckoutProfileChooser(profiles: profiles) { profile in
+                Task { await pane.chooseProfile(profile) }
+            }
         case .failed(let message):
             ContentUnavailableView {
                 Label("Claude を起動できませんでした", systemImage: "exclamationmark.triangle")
@@ -174,6 +178,35 @@ struct ClaudeLocationChooser: View {
                             .help(location.location.summary)
                     }
                 }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// worktree を初めて作るときに、どのチェックアウトの設定で作るかを選ぶ。最初の設定を既定のボタンにする
+struct CheckoutProfileChooser: View {
+    let profiles: [WorkspaceConfig.CheckoutProfile]
+    /// nil ならすべてチェックアウトする
+    let choose: (WorkspaceConfig.CheckoutProfile?) -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("worktree にチェックアウトするディレクトリを選んでください")
+                .font(.headline)
+            HStack {
+                ForEach(profiles) { profile in
+                    let button = Button(profile.name) { choose(profile) }
+                        .help(profile.directories.joined(separator: "\n"))
+                    if profile.id == profiles.first?.id {
+                        button
+                            .keyboardShortcut(.defaultAction)
+                            .buttonStyle(.borderedProminent)
+                    } else {
+                        button
+                    }
+                }
+                Button("すべてチェックアウト") { choose(nil) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

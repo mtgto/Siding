@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 nonisolated enum PrepareResult: Equatable, Sendable {
     case created, updated, upToDate
@@ -30,19 +31,51 @@ nonisolated struct WorktreeManager: Sendable {
         self.runner = runner
     }
 
+    /// PR の worktree がもうあるか。fetch はしない
+    func worktreeExists(_ ref: PRRef) async throws -> Bool {
+        let argv = config.location.shellArgv(script: Self.existsScript, arguments: [config.worktreePath(ref)], interactive: false)
+        let result = try await runner.run(argv)
+        guard result.status == 0 else {
+            Log.worktree.error("exists check failed ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) error=\(Self.message(result), privacy: .public)")
+            throw WorktreeError.failed(Self.message(result))
+        }
+        // ログインシェルが起動時に出力したものが前に混じっても、最後の行で判断する
+        let exists: Bool
+        switch result.stdout.split(whereSeparator: \.isNewline).last {
+        case "exists": exists = true
+        case "missing": exists = false
+        default: throw WorktreeError.failed("worktree があるかを確かめた結果がわかりません: \(result.stdout.prefix(500))")
+        }
+        Log.worktree.info("exists check ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) exists=\(exists, privacy: .public)")
+        return exists
+    }
+
+    /// $1: worktree
+    static let existsScript = #"if [ -e "$1/.git" ]; then echo exists; else echo missing; fi"#
+
     /// PR の head を fetch し、worktree を作るか head に進める
-    func prepare(_ ref: PRRef, headSHA: String) async throws -> PrepareResult {
+    /// - Parameter directories: worktree を作るときにチェックアウトするディレクトリ (git root からの相対パス)。空ならすべて。
+    ///   作ったあとの更新では使わない (作ったときの範囲のまま進める)
+    func prepare(_ ref: PRRef, headSHA: String, directories: [String] = []) async throws -> PrepareResult {
         // `-` で始まる値などが git のオプションとして読まれないよう、commit SHA の形だけを受け付ける
         guard Self.isCommitSHA(headSHA) else {
             throw WorktreeError.failed("PR の head の commit SHA の形式が正しくありません: \(headSHA)")
         }
+        // sparse-checkout には 1 行に 1 つ渡すので、改行を含むディレクトリは渡せない
+        if let bad = directories.first(where: { $0.contains(where: \.isNewline) }) {
+            throw WorktreeError.failed("改行を含むディレクトリはチェックアウトできません: \(bad)")
+        }
         let argv = config.location.shellArgv(
-            script: Self.prepareScript, arguments: Self.prepareArguments(config: config, ref: ref, headSHA: headSHA), interactive: false)
+            script: Self.prepareScript,
+            arguments: Self.prepareArguments(config: config, ref: ref, headSHA: headSHA, directories: directories),
+            interactive: false)
         let result = try await runner.run(argv)
         guard result.status == 0 else {
+            Log.worktree.error("prepare failed ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) directories=\(directories.count, privacy: .public) error=\(Self.message(result), privacy: .public)")
             throw WorktreeError.failed(Self.message(result))
         }
         let last = result.stdout.split(whereSeparator: \.isNewline).last.map(String.init)
+        Log.worktree.info("prepare ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) directories=\(directories.count, privacy: .public) result=\(last ?? "-", privacy: .public)")
         switch last {
         case "created": return .created
         case "updated": return .updated
@@ -76,8 +109,8 @@ nonisolated struct WorktreeManager: Sendable {
     rm -rf -- "$3"
     """
 
-    /// `prepareScript` の位置パラメータ
-    static func prepareArguments(config: WorkspaceConfig, ref: PRRef, headSHA: String) -> [String] {
+    /// `prepareScript` の位置パラメータ。決まった 7 個のあとに、チェックアウトするディレクトリを並べる
+    static func prepareArguments(config: WorkspaceConfig, ref: PRRef, headSHA: String, directories: [String]) -> [String] {
         [
             config.repositoryPath,
             config.prDirectory(ref),
@@ -86,21 +119,34 @@ nonisolated struct WorktreeManager: Sendable {
             headSHA,
             "pull/\(ref.number)/head",
             config.setupCommand ?? "",
-        ]
+        ] + directories
     }
 
     /// 結果として最後に `created` / `updated` / `up-to-date` / `dirty` のどれかを 1 行出力するスクリプト。
     /// git などの出力は stderr に回す。値は `prepareArguments` の位置パラメータで受け取る。
-    /// 初期化コマンドは利用者が書いたシェルのコマンドなので、`sh -c` で実行する
+    /// 初期化コマンドは利用者が書いたシェルのコマンドなので、`sh -c` で実行する。
+    /// ディレクトリがあれば、worktree を作るときにそこだけを sparse-checkout (cone) でチェックアウトする
     static let prepareScript = #"""
     set -e
     repo=$1 pr_dir=$2 worktree=$3 siding=$4 sha=$5 refspec=$6 setup=$7
+    shift 7
+    # 作りかけの worktree を残すと「ある」とみなされて作り直されないので、消してから失敗する
+    discard() {
+      [ ! -e "$worktree/.git" ] || git -C "$repo" worktree remove --force "$worktree" >&2
+      exit 1
+    }
     git -C "$repo" fetch --quiet origin "$refspec" >&2
     if [ ! -e "$worktree/.git" ]; then
       mkdir -p -- "$pr_dir"
       # ディレクトリごと消された worktree の登録が残っていると add が失敗するので掃除する
       git -C "$repo" worktree prune >&2
-      git -C "$repo" worktree add --detach "$worktree" "$sha" >&2
+      if [ $# -gt 0 ]; then
+        git -C "$repo" worktree add --no-checkout --detach "$worktree" "$sha" >&2
+        { printf '%s\n' "$@" | git -C "$worktree" sparse-checkout set --cone --stdin &&
+          git -C "$worktree" checkout --quiet --detach "$sha"; } >&2 || discard
+      else
+        git -C "$repo" worktree add --detach "$worktree" "$sha" >&2
+      fi
       if [ -n "$setup" ]; then (cd -- "$worktree" && sh -c "$setup") >&2; fi
       echo created
     elif [ "$(git -C "$worktree" rev-parse HEAD)" = "$sha" ]; then

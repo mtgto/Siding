@@ -388,6 +388,114 @@ struct ClaudePaneTests {
         #expect(h.pane.state == .exited(nil))
     }
 
+    // MARK: - チェックアウトの設定
+
+    private let profiles = [
+        WorkspaceConfig.CheckoutProfile(id: UUID(), name: "web", directories: ["apps/web", "lib/my lib"]),
+        WorkspaceConfig.CheckoutProfile(id: UUID(), name: "docs", directories: ["docs"]),
+    ]
+
+    private var profileConfig: WorkspaceConfig {
+        WorkspaceConfig(repository: "octo/app", location: .local, repositoryPath: "/src/app", workRoot: "/w", setupCommand: nil, checkoutProfiles: profiles)
+    }
+
+    /// prepare に渡すはずの位置パラメータ
+    private func prepareArguments(directories: [String]) -> [String] {
+        WorktreeManager.prepareArguments(config: profileConfig, ref: ref, headSHA: detail.headSHA, directories: directories)
+    }
+
+    /// local の argv (`/bin/sh -lc <スクリプト> sh <引数>...`) からスクリプトの位置パラメータを取り出す
+    private func scriptArguments(_ argv: [String]) -> [String] {
+        Array(argv.dropFirst(4))
+    }
+
+    @Test func missingWorktreeWithProfilesAsksThenLaunchesWithChosenProfile() async throws {
+        let runner = SequenceRunner(stdouts: ["missing\n", "created\n"])
+        let h = harness(config: profileConfig, runner: runner)
+        await h.pane.start()
+        #expect(h.pane.state == .choosingProfile(profiles))
+        #expect(h.terminals.isEmpty)
+        #expect(runner.calls.count == 1)
+
+        await h.pane.chooseProfile(profiles[0])
+        #expect(h.pane.state == .running)
+        #expect(h.terminals.count == 1)
+        #expect(h.pane.worktreeHeadSHA == String(repeating: "b", count: 40))
+        // 選んだ設定のディレクトリで worktree を作る
+        let prepare = try #require(runner.calls.last)
+        #expect(prepare.contains(WorktreeManager.prepareScript))
+        #expect(scriptArguments(prepare) == prepareArguments(directories: ["apps/web", "lib/my lib"]))
+    }
+
+    @Test func choosingNoProfileChecksOutEverything() async throws {
+        let runner = SequenceRunner(stdouts: ["missing\n", "created\n"])
+        let h = harness(config: profileConfig, runner: runner)
+        await h.pane.start()
+        await h.pane.chooseProfile(nil)
+        #expect(h.pane.state == .running)
+        #expect(scriptArguments(try #require(runner.calls.last)) == prepareArguments(directories: []))
+    }
+
+    @Test func existingWorktreeLaunchesWithoutAsking() async throws {
+        let runner = SequenceRunner(stdouts: ["exists\n", "up-to-date\n"])
+        let h = harness(config: profileConfig, runner: runner)
+        await h.pane.start()
+        #expect(h.pane.state == .running)
+        #expect(runner.calls.count == 2)
+        #expect(try #require(runner.calls.first).contains(WorktreeManager.existsScript))
+        // 作ったときの範囲のまま進めるので、ディレクトリは渡さない
+        #expect(scriptArguments(try #require(runner.calls.last)) == prepareArguments(directories: []))
+    }
+
+    @Test func noProfilesCreatesWithoutAsking() async throws {
+        let runner = SequenceRunner(stdouts: ["created\n"])
+        let h = harness(config: config, runner: runner)
+        await h.pane.start()
+        #expect(h.pane.state == .running)
+        #expect(runner.calls.count == 1)
+        #expect(try #require(runner.calls.first).contains(WorktreeManager.prepareScript))
+    }
+
+    @Test func worktreeCheckFailureIsShown() async {
+        let runner = SequenceRunner(stdouts: [""], statuses: [1], stderrs: ["error: unable to upgrade connection"])
+        let h = harness(config: profileConfig, runner: runner)
+        await h.pane.start()
+        #expect(h.pane.state == .failed("error: unable to upgrade connection"))
+    }
+
+    @Test func stopWhileChoosingShowsReconnectAndIgnoresLateChoice() async {
+        let runner = SequenceRunner(stdouts: ["missing\n", "created\n"])
+        let h = harness(config: profileConfig, runner: runner)
+        await h.pane.start()
+        h.pane.stop()
+        #expect(h.pane.state == .exited(nil))
+        await h.pane.chooseProfile(profiles[0])
+        #expect(h.pane.state == .exited(nil))
+        #expect(h.terminals.isEmpty)
+        #expect(runner.calls.count == 1)
+    }
+
+    @Test func stopAndWaitWaitsForPrepareAfterChoosing() async {
+        let runner = LateGatedRunner(firstStdout: "missing\n")
+        let h = harness(config: profileConfig, runner: runner)
+        await h.pane.start()
+        let choosing = Task { await h.pane.chooseProfile(profiles[0]) }
+        await runner.waitUntilGated()
+        let returned = Flag()
+        let waiter = Task {
+            await h.pane.stopAndWait()
+            returned.set()
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        // worktree の作成が終わるまでは削除に進ませない
+        #expect(!returned.value)
+        runner.release()
+        await waiter.value
+        await choosing.value
+        #expect(h.terminals.isEmpty)
+        #expect(h.pane.state == .exited(nil))
+    }
+
     @Test func stopAndWaitWaitsForInFlightPrepare() async {
         let runner = GatedRunner()
         let h = harness(config: config, runner: runner)
@@ -463,10 +571,13 @@ final class SlowRunner: CommandRunner {
     }
 }
 
-/// 呼ばれるたびに、決められた順の結果を返す runner
+/// 呼ばれるたびに、決められた順の結果を返す runner。受け取った argv も記録する
 final class SequenceRunner: CommandRunner {
     private let results: [CommandResult]
     private let index = Mutex(0)
+    private let received = Mutex<[[String]]>([])
+
+    var calls: [[String]] { received.withLock { $0 } }
 
     init(stdouts: [String], statuses: [Int32]? = nil, stderrs: [String]? = nil) {
         results = stdouts.enumerated().map {
@@ -475,6 +586,7 @@ final class SequenceRunner: CommandRunner {
     }
 
     func run(_ argv: [String]) async throws -> CommandResult {
+        received.withLock { $0.append(argv) }
         let i = index.withLock { value -> Int in defer { value += 1 }; return value }
         return results[min(i, results.count - 1)]
     }
@@ -482,6 +594,13 @@ final class SequenceRunner: CommandRunner {
 
 /// 1 回目はすぐ返し、2 回目以降は release() されるまで返らない。同時に動いた数も数える
 final class LateGatedRunner: CommandRunner {
+    /// 1 回目に返す出力
+    private let firstStdout: String
+
+    init(firstStdout: String = "updated\n") {
+        self.firstStdout = firstStdout
+    }
+
     private struct State {
         var calls = 0
         var inFlight = 0
@@ -512,7 +631,7 @@ final class LateGatedRunner: CommandRunner {
             }
         }
         state.withLock { $0.inFlight -= 1 }
-        return CommandResult(status: 0, stdout: "updated\n", stderr: "")
+        return CommandResult(status: 0, stdout: gated ? "updated\n" : firstStdout, stderr: "")
     }
 
     func waitUntilGated() async {

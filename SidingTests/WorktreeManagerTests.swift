@@ -31,13 +31,10 @@ struct WorktreeManagerTests {
         )
     }
 
-    @Test func prepareFetchesPullHeadAndCreatesWorktree() async throws {
-        let runner = FakeRunner(stdout: "created\n")
-        let result = try await WorktreeManager(config: config(), runner: runner).prepare(ref, headSHA: sha)
-        #expect(result == .created)
-        let argv = try #require(runner.calls.first)
+    /// `prepareScript` の argv。チェックアウトするディレクトリは決まった位置パラメータのあとに並ぶ
+    private func prepareArgv(directories: [String] = []) -> [String] {
         // スクリプトは中身の変わらない文字列で、パスなどは位置パラメータで渡す
-        #expect(argv == ["/bin/sh", "-lc", WorktreeManager.prepareScript, "sh"] + [
+        ["/bin/sh", "-lc", WorktreeManager.prepareScript, "sh"] + [
             "/Users/me/src/it's app",
             "/Users/me/siding work/octo/app/pr-12",
             "/Users/me/siding work/octo/app/pr-12/worktree",
@@ -45,7 +42,55 @@ struct WorktreeManagerTests {
             sha,
             "pull/12/head",
             "",
-        ])
+        ] + directories
+    }
+
+    @Test func prepareFetchesPullHeadAndCreatesWorktree() async throws {
+        let runner = FakeRunner(stdout: "created\n")
+        let result = try await WorktreeManager(config: config(), runner: runner).prepare(ref, headSHA: sha)
+        #expect(result == .created)
+        #expect(runner.calls == [prepareArgv()])
+    }
+
+    @Test func preparePassesDirectoriesAfterFixedArguments() async throws {
+        let runner = FakeRunner(stdout: "created\n")
+        _ = try await WorktreeManager(config: config(), runner: runner).prepare(ref, headSHA: sha, directories: ["apps/web", "lib/my lib"])
+        #expect(runner.calls == [prepareArgv(directories: ["apps/web", "lib/my lib"])])
+    }
+
+    @Test func prepareRejectsDirectoryWithNewlineWithoutRunningGit() async {
+        let runner = FakeRunner(stdout: "created\n")
+        await #expect(throws: WorktreeError.self) {
+            try await WorktreeManager(config: config(), runner: runner).prepare(ref, headSHA: sha, directories: ["a", "b\nc"])
+        }
+        #expect(runner.calls.isEmpty)
+    }
+
+    @Test(arguments: [
+        ("exists\n", true),
+        ("missing\n", false),
+        // ログインシェルの起動時の出力が前に混じる
+        ("Welcome to the pod\nexists\n", true),
+        ("Welcome to the pod\nmissing\n", false),
+    ])
+    func worktreeExistsReadsLastLine(_ stdout: String, _ expected: Bool) async throws {
+        let runner = FakeRunner(stdout: stdout)
+        #expect(try await WorktreeManager(config: config(), runner: runner).worktreeExists(ref) == expected)
+        #expect(runner.calls == [["/bin/sh", "-lc", WorktreeManager.existsScript, "sh", "/Users/me/siding work/octo/app/pr-12/worktree"]])
+    }
+
+    @Test(arguments: ["", "created\n", "exists\nmore\n"])
+    func worktreeExistsRejectsUnknownOutput(_ stdout: String) async {
+        await #expect(throws: WorktreeError.self) {
+            try await WorktreeManager(config: config(), runner: FakeRunner(stdout: stdout)).worktreeExists(ref)
+        }
+    }
+
+    @Test func worktreeExistsFailureCarriesStderr() async {
+        let runner = FakeRunner(stdout: "", status: 1, stderr: "error: unable to upgrade connection\n")
+        await #expect(throws: WorktreeError.failed("error: unable to upgrade connection")) {
+            try await WorktreeManager(config: config(), runner: runner).worktreeExists(ref)
+        }
     }
 
     @Test func prepareRejectsMalformedSHAWithoutRunningGit() async {
@@ -92,8 +137,8 @@ struct WorktreeManagerTests {
     }
 
     @Test func prepareRunsSetupCommandOnlyWhenCreating() throws {
-        let arguments = WorktreeManager.prepareArguments(config: config(setup: "pnpm install"), ref: ref, headSHA: sha)
-        #expect(arguments.last == "pnpm install")
+        let arguments = WorktreeManager.prepareArguments(config: config(setup: "pnpm install"), ref: ref, headSHA: sha, directories: [])
+        #expect(arguments[6] == "pnpm install")
         // setup は worktree add と created の出力の間にだけある
         let script = WorktreeManager.prepareScript
         let add = try #require(script.range(of: "worktree add --detach"))
@@ -103,7 +148,7 @@ struct WorktreeManagerTests {
         #expect(setup.upperBound <= created.lowerBound)
         #expect(script.components(separatedBy: "$setup").count == 3)
 
-        #expect(WorktreeManager.prepareArguments(config: config(), ref: ref, headSHA: sha).last == "")
+        #expect(WorktreeManager.prepareArguments(config: config(), ref: ref, headSHA: sha, directories: [])[6] == "")
     }
 
     @Test func prepareReportsUpToDateAndUpdated() async throws {
@@ -242,6 +287,85 @@ struct WorktreeManagerTests {
         try FileManager.default.removeItem(atPath: siding)
         #expect(try await manager.prepare(ref, headSHA: head) == .upToDate)
         #expect(try String(contentsOfFile: siding + "/.gitignore", encoding: .utf8) == "*\n")
+    }
+
+    /// worktree の中のファイル (.git と .siding を除く) の相対パス
+    private func checkedOutFiles(_ worktree: String) throws -> [String] {
+        let enumerator = try #require(FileManager.default.enumerator(atPath: worktree))
+        var files: [String] = []
+        while let path = enumerator.nextObject() as? String {
+            if path == ".git" || path == ".siding" {
+                enumerator.skipDescendants()
+                continue
+            }
+            if enumerator.fileAttributes?[.type] as? FileAttributeType == .typeRegular { files.append(path) }
+        }
+        return files.sorted()
+    }
+
+    /// PR の head にディレクトリの階層を作って push し、その SHA を返す
+    private func pushTree(_ fixture: GitFixture) async throws -> String {
+        try await fixture.sh("""
+        cd \(fixture.q(fixture.source))
+        mkdir -p apps/web/src "lib/my lib" docs
+        echo r > root.txt
+        echo a > apps/apps.txt
+        echo w > apps/web/web.txt
+        echo s > apps/web/src/s.txt
+        echo l > "lib/my lib/l.txt"
+        echo d > docs/d.txt
+        git add -A && git commit -q -m tree
+        git push -q -f origin HEAD:refs/pull/1/head
+        git rev-parse HEAD
+        """)
+    }
+
+    @Test func createsSparseRealWorktreeWithChosenDirectories() async throws {
+        let fixture = try await GitFixture()
+        defer { fixture.cleanUp() }
+        let ref = PRRef(owner: "octo", name: "app", number: 1)
+        let manager = WorktreeManager(config: fixture.config, runner: fixture.runner)
+        let worktree = fixture.config.worktreePath(ref)
+        let head1 = try await pushTree(fixture)
+
+        #expect(try await !manager.worktreeExists(ref))
+        #expect(try await manager.prepare(ref, headSHA: head1, directories: ["apps/web", "lib/my lib"]) == .created)
+        // 選んだディレクトリの中身すべてと、その親とルートの直下のファイルだけ
+        #expect(try checkedOutFiles(worktree) == [
+            "a.txt", "apps/apps.txt", "apps/web/src/s.txt", "apps/web/web.txt", "b.txt", "lib/my lib/l.txt", "root.txt", "setup-ran",
+        ])
+        #expect(try await fixture.sh("git -C \(fixture.q(worktree)) status --porcelain --untracked-files=no").isEmpty)
+        #expect(try await manager.worktreeExists(ref))
+        #expect(try await manager.prepare(ref, headSHA: head1) == .upToDate)
+
+        // head を進めても、選んだ範囲のまま
+        let head2 = try await fixture.sh("""
+        cd \(fixture.q(fixture.source))
+        echo n > apps/web/new.txt && echo n > docs/new.txt
+        git add -A && git commit -q -m new
+        git push -q -f origin HEAD:refs/pull/1/head
+        git rev-parse HEAD
+        """)
+        #expect(try await manager.prepare(ref, headSHA: head2) == .updated)
+        #expect(try checkedOutFiles(worktree).contains("apps/web/new.txt"))
+        #expect(try !checkedOutFiles(worktree).contains { $0.hasPrefix("docs/") })
+
+        // 利用者のチェックアウトはすべてのファイルのまま
+        #expect(try await fixture.sh("git -C \(fixture.q(fixture.repo)) config --bool core.sparseCheckout || true") != "true")
+    }
+
+    @Test func failedSparseCheckoutLeavesNoWorktree() async throws {
+        let fixture = try await GitFixture()
+        defer { fixture.cleanUp() }
+        let ref = PRRef(owner: "octo", name: "app", number: 1)
+        let manager = WorktreeManager(config: fixture.config, runner: fixture.runner)
+        let head = try await pushTree(fixture)
+        // git が受け付けないディレクトリ
+        await #expect(throws: WorktreeError.self) { try await manager.prepare(ref, headSHA: head, directories: ["../x"]) }
+        // ファイルのない worktree が残らず、次はまた作るところから始まる
+        #expect(try await !manager.worktreeExists(ref))
+        #expect(try await manager.prepare(ref, headSHA: head) == .created)
+        #expect(try checkedOutFiles(fixture.config.worktreePath(ref)).contains("docs/d.txt"))
     }
 
     @Test func removeDeletesWorktreeAndPRDirectory() async throws {

@@ -108,6 +108,7 @@ struct WorkspaceConfigDraft: Identifiable {
     var repositoryPath = ""
     var workRoot = WorkspaceConfig.defaultLocalWorkRoot
     var setupCommand = ""
+    var checkoutProfiles: [CheckoutProfileDraft] = []
 
     init() {}
 
@@ -118,6 +119,7 @@ struct WorkspaceConfigDraft: Identifiable {
         repositoryPath = config.repositoryPath
         workRoot = config.workRoot
         setupCommand = config.setupCommand ?? ""
+        checkoutProfiles = config.checkoutProfiles.map(CheckoutProfileDraft.init)
         switch config.location {
         case .local:
             kind = .local
@@ -158,12 +160,53 @@ struct WorkspaceConfigDraft: Identifiable {
             guard WorkspaceConfig.Location.isValidContainerName(name) else { return nil }
             location = .container(engine: engine, name: name)
         }
+        let profiles = checkoutProfiles.compactMap(\.profile)
+        guard profiles.count == checkoutProfiles.count else { return nil }
         let setup = Self.trimmed(setupCommand)
         return WorkspaceConfig(
             id: id, name: Self.trimmed(name), repository: repository, location: location,
             repositoryPath: repositoryPath, workRoot: workRoot,
-            setupCommand: setup.isEmpty ? nil : setup
+            setupCommand: setup.isEmpty ? nil : setup,
+            checkoutProfiles: profiles
         )
+    }
+}
+
+/// チェックアウトの設定の編集用の値。ディレクトリは 1 行に 1 つ
+struct CheckoutProfileDraft: Identifiable {
+    var id = UUID()
+    var name = ""
+    var directories = ""
+
+    init() {}
+
+    init(_ profile: WorkspaceConfig.CheckoutProfile) {
+        id = profile.id
+        name = profile.name
+        directories = profile.directories.joined(separator: "\n")
+    }
+
+    /// 名前がないか、ディレクトリが 1 つもなければ nil (ディレクトリが空のときはすべてチェックアウトするので、設定としては作らない)
+    var profile: WorkspaceConfig.CheckoutProfile? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let directories = directories.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !name.isEmpty, !directories.isEmpty else { return nil }
+        return WorkspaceConfig.CheckoutProfile(id: id, name: name, directories: directories)
+    }
+}
+
+extension Binding where Value: MutableCollection, Value.Element: Identifiable {
+    /// 要素を id で引く Binding。`ForEach($配列)` が渡す Binding は添字で引くので、要素を削除したあとで
+    /// 編集中の欄が書き戻すと範囲外になって落ちる。こちらは要素がなくなっていれば element を返し、書き込みは捨てる
+    func element(_ element: Value.Element) -> Binding<Value.Element> {
+        Binding<Value.Element> {
+            wrappedValue.first { $0.id == element.id } ?? element
+        } set: { newValue in
+            guard let index = wrappedValue.firstIndex(where: { $0.id == element.id }) else { return }
+            wrappedValue[index] = newValue
+        }
     }
 }
 
@@ -222,6 +265,31 @@ private struct WorkspaceConfigEditor: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Section {
+                    ForEach(draft.checkoutProfiles) { profile in
+                        let binding = $draft.checkoutProfiles.element(profile)
+                        HStack {
+                            TextField("名前", text: binding.name, prompt: Text("web"))
+                            Button("削除", role: .destructive) { draft.checkoutProfiles.removeAll { $0.id == profile.id } }
+                        }
+                        LabeledContent("ディレクトリ") {
+                            TextEditor(text: binding.directories)
+                                .font(.body.monospaced())
+                                // grouped の Form は LabeledContent の中身を右寄せにするので、左寄せに戻す
+                                .multilineTextAlignment(.leading)
+                                .frame(height: 60)
+                        }
+                    }
+                    Button("チェックアウトの設定を追加") { draft.checkoutProfiles.append(CheckoutProfileDraft()) }
+                } header: {
+                    Text("チェックアウトの設定")
+                } footer: {
+                    Text("設定があると、worktree を初めて作るときにどれを使うか (またはすべてチェックアウトするか) を選べます。ディレクトリは git root からの相対パスで、1 行に 1 つ書きます。選んだ設定のディレクトリだけを sparse-checkout (cone) でチェックアウトします。cone モードなので、git root と、選んだディレクトリの親にあたる各ディレクトリの直下のファイルもチェックアウトされます。`a/b/c` のような深いパスも指定できます。sparse-checkout の設定を worktree ごとに持つため、git がリポジトリの .git/config に extensions.worktreeConfig = true を書き込みます (worktree を消しても残ります)。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .formStyle(.grouped)
