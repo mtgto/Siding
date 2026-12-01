@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Siding
 
@@ -101,6 +102,75 @@ struct WorkspaceConfigTests {
         #expect(config.workRoot == "/root/siding")
         // 付けた id は保存されて、次に読んでも同じ (セッションの記録のキーに使うため)
         #expect(WorkspaceConfigStore(defaults: defaults).config(id: config.id) == config)
+    }
+
+    @Test func decodesConfigsSavedBeforeCheckoutProfiles() throws {
+        let defaults = makeDefaults()
+        let saved = #"[{"id":"9C0D3B1E-7E43-4B0A-9E39-3F7A5C2B1D10","name":"手元","repository":"octo\/app","location":{"local":{}},"repositoryPath":"\/r","workRoot":"\/w","setupCommand":"pnpm install"}]"#
+        defaults.set(Data(saved.utf8), forKey: "WorkspaceConfigs")
+        let config = try #require(WorkspaceConfigStore(defaults: defaults).configs(for: "octo/app").first)
+        #expect(config.checkoutProfiles.isEmpty)
+        #expect(config.setupCommand == "pnpm install")
+    }
+
+    @Test func checkoutProfilesRoundTripThroughStoreAndDraft() {
+        let defaults = makeDefaults()
+        let config = WorkspaceConfig(
+            repository: "a/mono", location: .local, repositoryPath: "/r", workRoot: "/w", setupCommand: nil,
+            checkoutProfiles: [
+                .init(id: UUID(), name: "web", directories: ["apps/web", "lib/my lib"]),
+                .init(id: UUID(), name: "docs", directories: ["docs"]),
+            ]
+        )
+        WorkspaceConfigStore(defaults: defaults).save(config)
+        #expect(WorkspaceConfigStore(defaults: defaults).config(id: config.id) == config)
+        #expect(WorkspaceConfigDraft(config).config == config)
+    }
+
+    @Test func draftRequiresCompleteProfiles() {
+        var draft = WorkspaceConfigDraft()
+        draft.repository = "a/mono"
+        draft.repositoryPath = "/r"
+        draft.workRoot = "/w"
+        var profile = CheckoutProfileDraft()
+        profile.directories = "apps/web"
+        draft.checkoutProfiles = [profile]
+        // 名前がない
+        #expect(draft.config == nil)
+        draft.checkoutProfiles[0].name = "web"
+        draft.checkoutProfiles[0].directories = " \n"
+        // ディレクトリがない (すべてチェックアウトするのと区別がつかない)
+        #expect(draft.config == nil)
+        draft.checkoutProfiles[0].directories = " apps/web \n\nlib/my lib\n"
+        #expect(draft.config?.checkoutProfiles.map(\.directories) == [["apps/web", "lib/my lib"]])
+    }
+
+    @MainActor @Test func profileBindingsFollowTheProfileAfterDeletion() {
+        final class Draft { var profiles: [CheckoutProfileDraft] = [] }
+        let draft = Draft()
+        let profiles = Binding { draft.profiles } set: { draft.profiles = $0 }
+        let names = ["web", "docs", "api"]
+        draft.profiles = names.map { name in
+            var profile = CheckoutProfileDraft()
+            profile.name = name
+            return profile
+        }
+        let bindings = draft.profiles.map { profiles.element($0) }
+
+        // 前の設定を削除しても、後ろの欄は自分の設定を読み書きする
+        draft.profiles.removeFirst()
+        #expect(bindings[2].wrappedValue.name == "api")
+        bindings[2].directories.wrappedValue = "services/api"
+        #expect(draft.profiles.map(\.name) == ["docs", "api"])
+        #expect(draft.profiles.map(\.directories) == ["", "services/api"])
+
+        // 削除した設定の欄があとから書き戻しても落ちず、残りの設定は変わらない
+        draft.profiles.removeLast()
+        bindings[2].directories.wrappedValue = "services/api/v2"
+        bindings[0].name.wrappedValue = "web2"
+        #expect(bindings[2].wrappedValue.name == "api")
+        #expect(draft.profiles.map(\.name) == ["docs"])
+        #expect(draft.profiles.map(\.directories) == [""])
     }
 
     @Test func draftRequiresOwnerNameAndKindFields() {

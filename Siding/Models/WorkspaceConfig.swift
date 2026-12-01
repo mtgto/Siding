@@ -31,6 +31,14 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
         }
     }
 
+    /// worktree を初めて作るときにチェックアウトするディレクトリの組
+    struct CheckoutProfile: Codable, Hashable, Sendable, Identifiable {
+        var id: UUID
+        var name: String
+        /// git root からの相対パス (`apps/web` など)。1 つ以上
+        var directories: [String]
+    }
+
     /// 置き場所ごとの ID。Claude のセッションの記録のキーに使う
     var id: UUID
     /// 置き場所の名前 (「ローカル」「Pod」など)。PR を開くときに選ぶ
@@ -44,11 +52,14 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
     var workRoot: String
     /// worktree を作った直後に worktree の中で実行するコマンド (`pnpm install` など)
     var setupCommand: String?
+    /// 1 つ以上あれば、worktree を初めて作るときにどれを使うか (またはすべてか) を選ぶ
+    var checkoutProfiles: [CheckoutProfile]
 
     /// - Parameter name: 空なら置き場所の種類の名前 (ローカル / Kubernetes / カスタム)
     init(
         id: UUID = UUID(), name: String = "", repository: String, location: Location,
-        repositoryPath: String, workRoot: String, setupCommand: String?
+        repositoryPath: String, workRoot: String, setupCommand: String?,
+        checkoutProfiles: [CheckoutProfile] = []
     ) {
         self.id = id
         self.name = name.isEmpty ? location.kindLabel : name
@@ -57,13 +68,14 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
         self.repositoryPath = repositoryPath
         self.workRoot = workRoot
         self.setupCommand = setupCommand
+        self.checkoutProfiles = checkoutProfiles
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, repository, location, repositoryPath, workRoot, setupCommand
+        case id, name, repository, location, repositoryPath, workRoot, setupCommand, checkoutProfiles
     }
 
-    /// id と name がなかったころ (置き場所がリポジトリごとに 1 つだった) の保存データも読む
+    /// id と name がなかったころ (置き場所がリポジトリごとに 1 つだった) や、チェックアウトの設定がなかったころの保存データも読む
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let location = try c.decode(Location.self, forKey: .location)
@@ -74,7 +86,8 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
             location: location,
             repositoryPath: try c.decode(String.self, forKey: .repositoryPath),
             workRoot: try c.decode(String.self, forKey: .workRoot),
-            setupCommand: try c.decodeIfPresent(String.self, forKey: .setupCommand)
+            setupCommand: try c.decodeIfPresent(String.self, forKey: .setupCommand),
+            checkoutProfiles: try c.decodeIfPresent([CheckoutProfile].self, forKey: .checkoutProfiles) ?? []
         )
     }
 
