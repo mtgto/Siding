@@ -12,6 +12,8 @@ nonisolated protocol ReviewDataSource: Sendable {
     func content(_ ref: PRRef, path: String, commit: String) async throws -> FileContent
     func compareFiles(_ ref: PRRef, base: String, head: String) async throws -> [FileChange]
     func lastReviewedCommit(_ ref: PRRef) async throws -> String?
+    func viewedStates(_ ref: PRRef) async throws -> ViewedStates
+    func setViewed(pullRequestID: String, path: String, viewed: Bool) async throws
 }
 
 extension ReviewClient: ReviewDataSource {}
@@ -73,6 +75,12 @@ final class ReviewSession {
     private(set) var threads: [ReviewThread] = []
     /// ファイルごとのインラインコメント数 (返信と自分の未送信のコメントを含む)。ツリーに表示する
     private(set) var commentCounts: [String: Int] = [:]
+    /// ファイルごとの Viewed。キーはパス
+    private(set) var viewedStates: [String: FileViewedState] = [:]
+    /// Viewed を付け外しするのに使う。取得できていなければ nil
+    private var pullRequestID: String?
+    /// Viewed を取りに行くたびと付け外しのたびに進める。取得中に付け外しがあったら、その応答で上書きしない
+    private var viewedGeneration = 0
     var selection: ReviewItem = .overview
 
     /// load のたびに呼んでデータソースを作り直す。設定でトークンを直したあと「再読み込み」で回復できるように。
@@ -103,6 +111,8 @@ final class ReviewSession {
 
     var hasNewCommits: Bool { remoteHeadSHA != nil && remoteHeadSHA != detail?.headSHA }
 
+    var canMarkViewed: Bool { pullRequestID != nil }
+
     func load() async {
         state = .loading
         range = .all
@@ -115,6 +125,7 @@ final class ReviewSession {
         fetchGeneration += 1
         appliedThreadsGeneration = fetchGeneration
         appliedHeadGeneration = fetchGeneration
+        viewedGeneration += 1
         guard let dataSource = makeDataSource() else {
             state = .failed("GitHub のトークンが未設定です。設定 (⌘,) で入力してから再読み込みしてください。")
             return
@@ -127,6 +138,7 @@ final class ReviewSession {
             async let conversation = dataSource.conversation(ref)
             async let threads = dataSource.reviewThreads(ref)
             async let lastReviewed = Self.fetchLastReviewedCommit(dataSource, ref: ref)
+            async let viewed = Self.fetchViewedStates(dataSource, ref: ref)
             let loadedFiles = try await files
             self.baseCommit = try await mergeBase
             self.conversation = try await conversation
@@ -135,6 +147,9 @@ final class ReviewSession {
             self.tree = FileTreeNode.build(loadedFiles)
             let lastReviewedCommit = await lastReviewed
             self.lastReviewedCommit = lastReviewedCommit == detail.headSHA ? nil : lastReviewedCommit
+            let loadedViewed = await viewed
+            self.pullRequestID = loadedViewed?.pullRequestID
+            self.viewedStates = loadedViewed?.states ?? [:]
             self.detail = detail
             self.remoteHeadSHA = detail.headSHA
             state = .loaded
@@ -151,6 +166,33 @@ final class ReviewSession {
         } catch {
             Log.store.error("last reviewed commit failed ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
             return nil
+        }
+    }
+
+    /// 失敗しても読み込みは失敗にしない (Viewed を付け外しできないだけ)
+    private static func fetchViewedStates(_ dataSource: any ReviewDataSource, ref: PRRef) async -> ViewedStates? {
+        do {
+            return try await dataSource.viewedStates(ref)
+        } catch {
+            Log.store.error("viewed states failed ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// 表示を先に変えてから GitHub に反映する。失敗したら (そのあと別の付け外しで変わっていなければ) 元に戻して投げる
+    func setViewed(_ path: String, _ viewed: Bool) async throws {
+        guard let pullRequestID, let dataSource else { return }
+        let previous = viewedStates[path]
+        let optimistic: FileViewedState = viewed ? .viewed : .unviewed
+        viewedStates[path] = optimistic
+        viewedGeneration += 1
+        do {
+            try await dataSource.setViewed(pullRequestID: pullRequestID, path: path, viewed: viewed)
+            Log.store.info("set viewed path=\(path, privacy: .public) viewed=\(viewed, privacy: .public)")
+        } catch {
+            Log.store.error("set viewed failed path=\(path, privacy: .public) viewed=\(viewed, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            if viewedStates[path] == optimistic { viewedStates[path] = previous }
+            throw error
         }
     }
 
@@ -206,13 +248,17 @@ final class ReviewSession {
     }
 
     /// PR の head が進んでいないか見る。表示中の差分は入れ替えない (読んでいる最中に変わらないように)。
-    /// スレッドも取り直し、反映したらその取得を始めた時刻を返す (失敗したか、より新しい取得に追い越されたら nil)
+    /// スレッドと Viewed も取り直し、スレッドを反映したらその取得を始めた時刻を返す (失敗したか、より新しい取得に追い越されたら nil)
     @discardableResult
     func checkForUpdates() async -> Date? {
         guard state == .loaded, let dataSource = dataSource ?? makeDataSource() else { return nil }
         let startedAt = Date.now
         fetchGeneration += 1
         let generation = fetchGeneration
+        // 新しいコミットが積まれると GitHub は Viewed を DISMISSED に戻すので取り直す
+        viewedGeneration += 1
+        let viewedFetchGeneration = viewedGeneration
+        async let viewed = Self.fetchViewedStates(dataSource, ref: ref)
         do {
             let headSHA = try await dataSource.detail(ref).headSHA
             if generation > appliedHeadGeneration {
@@ -222,7 +268,13 @@ final class ReviewSession {
         } catch {
             Log.store.error("update check failed ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
         }
-        return await fetchThreads(dataSource, generation: generation, startedAt: startedAt)
+        let threadsFetchedAt = await fetchThreads(dataSource, generation: generation, startedAt: startedAt)
+        // 失敗したら前の値のまま
+        if let viewed = await viewed, viewedFetchGeneration == viewedGeneration {
+            pullRequestID = viewed.pullRequestID
+            viewedStates = viewed.states
+        }
+        return threadsFetchedAt
     }
 
     /// スレッドとファイルごとのコメント数だけ取り直す (pending review に積んだ・外した・送信したあと)。
