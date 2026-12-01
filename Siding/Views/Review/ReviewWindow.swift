@@ -142,7 +142,7 @@ struct ReviewWindow: View {
             VStack(spacing: 0) {
                 if let banner = closedBannerText(session) {
                     ReviewBanner(systemImage: "info.circle", text: banner) {
-                        Button("削除…") { isDeleteConfirmationPresented = true }
+                        Button("worktree を削除…") { isDeleteConfirmationPresented = true }
                             .disabled(isDeleting)
                         Button("閉じる") { dismissedClosedBanner = true }
                     }
@@ -402,8 +402,8 @@ struct ReviewWindow: View {
         guard workspaceConfig != nil, !dismissedClosedBanner, let state = session.detail?.state else { return nil }
         switch state {
         case .open: return nil
-        case .merged: return "この PR はマージされています。worktree を削除しますか?"
-        case .closed: return "この PR はクローズされています。worktree を削除しますか?"
+        case .merged: return "この PR はマージされています。"
+        case .closed: return "この PR はクローズされています。"
         }
     }
 
