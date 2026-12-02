@@ -5,8 +5,6 @@ nonisolated enum CommentFooter {
     /// UserDefaults のキー
     static let key = "CommentFooter"
 
-    static var saved: String { UserDefaults.standard.string(forKey: key) ?? "" }
-
     /// フッターが空白だけなら本文をそのまま返す。そうでなければ本文の末尾の空白を落とし、空行を挟んでフッターを付ける
     static func appending(_ footer: String, to body: String) -> String {
         let footer = footer.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -10,7 +10,7 @@ struct ReviewWindow: View {
     @State private var isQuickOpenPresented = false
     /// この PR の Claude Code セッション。再読み込みしても作り直さない
     @State private var claude: ClaudePane?
-    @State private var workspaceConfigs = WorkspaceConfigStore.shared
+    @State private var workspaceConfigs = LiveStorage.workspaceConfigs
     /// このウィンドウで選んだ置き場所。置き場所が複数あるリポジトリでは、開くたびに選ぶ
     @State private var chosenLocation: UUID?
     @Environment(\.openURL) private var openURL
@@ -93,7 +93,7 @@ struct ReviewWindow: View {
 
     private func choose(_ location: WorkspaceConfig) {
         chosenLocation = location.id
-        ClaudeSessionStore.shared.setLastLocation(location.id, for: ref)
+        LiveStorage.claudeSessions.setLastLocation(location.id, for: ref)
     }
 
     /// 置き場所の設定があれば Claude のペインを作って起動する。設定が変わったら作り直す。
@@ -106,7 +106,7 @@ struct ReviewWindow: View {
             claude = nil
             return
         }
-        let pane = ClaudePane(ref: ref, detail: detail, config: config)
+        let pane = ClaudePane(ref: ref, detail: detail, config: config, sessions: LiveStorage.claudeSessions)
         claude = pane
         pane.begin()
     }
@@ -176,7 +176,7 @@ struct ReviewWindow: View {
                     if needsLocationChoice {
                         ClaudeLocationChooser(
                             locations: locations,
-                            lastUsed: ClaudeSessionStore.shared.lastLocation(for: ref),
+                            lastUsed: LiveStorage.claudeSessions.lastLocation(for: ref),
                             choose: choose
                         )
                         .ignoresSafeArea(.container, edges: .top)
@@ -434,7 +434,7 @@ struct ReviewWindow: View {
         if let detail = session.detail { claude?.update(detail: detail) }
         rebuildQuickOpenIndex(session)
         if session.state == .loaded {
-            if let detail = session.detail { RecentPullRequestStore.shared.record(ref, title: detail.title) }
+            if let detail = session.detail { LiveStorage.recentPullRequests.record(ref, title: detail.title) }
             await applyThreads(fetchedAt: startedAt, in: session)
             logWindowOpenedOnce(session)
         }
@@ -473,7 +473,7 @@ struct ReviewWindow: View {
         } else {
             guard let api = Self.makeAPI() else { throw FindingListError.noToken }
             try await FindingList.addPendingReply(
-                api: api, ref: ref, threadID: threadID, body: CommentFooter.appending(CommentFooter.saved, to: body),
+                api: api, ref: ref, threadID: threadID, body: CommentFooter.appending(LiveStorage.commentFooter, to: body),
                 headSHA: headSHA)
         }
     }
@@ -576,7 +576,8 @@ struct ReviewWindow: View {
         }
         let list = FindingList(
             ref: ref, location: config.id, source: FindingsSources.make(config: config, ref: ref, runner: ProcessRunner()),
-            makeAPI: Self.makeAPI, recordURL: FindingRecordStore.url(for: ref, location: config.id), log: .shared)
+            makeAPI: Self.makeAPI, recordURL: FindingRecordStore.url(for: ref, location: config.id, root: LiveStorage.findingsRoot),
+            log: LiveStorage.reviewLog, footer: { LiveStorage.commentFooter })
         findingList = list
         if let session, session.state == .loaded, let threadsFetchedAt {
             list.reconcile(threads: session.threads, fetchedAt: threadsFetchedAt)
@@ -591,7 +592,7 @@ struct ReviewWindow: View {
         let extensions = session.files.reduce(into: [String: Int]()) { counts, file in
             counts[URL(filePath: file.path).pathExtension, default: 0] += 1
         }
-        ReviewLog.shared.append(
+        LiveStorage.reviewLog.append(
             .windowOpened(headSHA: detail.headSHA, author: detail.authorLogin, fileCount: session.files.count, extensions: extensions),
             ref: ref, location: workspaceConfig?.id)
     }

@@ -71,9 +71,6 @@ nonisolated enum ReviewLogEvent: Sendable {
 nonisolated struct ReviewLog: Sendable {
     let url: URL
 
-    /// Application Support/Siding/review-log.jsonl
-    static let shared = ReviewLog(url: URL.applicationSupportDirectory.appending(path: "Siding/review-log.jsonl"))
-
     func append(_ event: ReviewLogEvent, ref: PRRef, location: UUID?, at date: Date = .now) {
         var row = event.fields
         row["ts"] = date.formatted(.iso8601)

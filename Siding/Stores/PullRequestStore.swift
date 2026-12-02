@@ -2,6 +2,13 @@ import AppKit
 import os
 import Observation
 
+/// PAT の保存先。アプリでは Keychain
+struct TokenStorage {
+    let load: () -> String?
+    let save: (String) -> Void
+    let delete: () -> Void
+}
+
 /// PR 一覧と未読状態を管理する。
 /// - 一覧: GraphQL search (起動時・⌘R・通知に変化があったとき・15分ごとの保険)
 /// - 未読と変更検知: Notifications API を X-Poll-Interval ごとに条件付きでポーリング
@@ -11,9 +18,9 @@ final class PullRequestStore {
     private(set) var reviewRequested: [PullRequest] = [] { didSet { updateDockBadge() } }
     private(set) var unreadThreads: [PRKey: String] = [:] { didSet { updateDockBadge() } }
     /// アーカイブした PR のキー。変わるたびにファイルへ保存する。
-    private(set) var archived: Set<PRKey> = ArchiveStore.load() {
+    private(set) var archived: Set<PRKey> {
         didSet {
-            ArchiveStore.save(archived)
+            ArchiveStore.save(archived, to: archiveURL)
             updateDockBadge()
         }
     }
@@ -30,16 +37,24 @@ final class PullRequestStore {
     static let searchRefreshInterval: Duration = .seconds(15 * 60)
     static let defaultPollInterval = 60
 
+    private let defaults: UserDefaults
+    private let archiveURL: URL
+    private let tokenStorage: TokenStorage
     private var token: String?
-    private var filter = RepositoryFilter(defaults: .standard)
+    private var filter: RepositoryFilter
     private var etag: String?
     private var pollInterval = defaultPollInterval
     private var lastSearchAt: ContinuousClock.Instant?
     private var pollingTask: Task<Void, Never>?
     private let clock = ContinuousClock()
 
-    init() {
-        token = KeychainStore.loadToken()
+    init(defaults: UserDefaults, archiveURL: URL, tokenStorage: TokenStorage) {
+        self.defaults = defaults
+        self.archiveURL = archiveURL
+        self.tokenStorage = tokenStorage
+        archived = ArchiveStore.load(from: archiveURL)
+        filter = RepositoryFilter(defaults: defaults)
+        token = tokenStorage.load()
         hasToken = token != nil
     }
 
@@ -91,10 +106,10 @@ final class PullRequestStore {
     func updateToken(_ newToken: String) {
         let trimmed = newToken.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            KeychainStore.deleteToken()
+            tokenStorage.delete()
             token = nil
         } else {
-            KeychainStore.saveToken(trimmed)
+            tokenStorage.save(trimmed)
             token = trimmed
         }
         hasToken = token != nil
@@ -125,7 +140,7 @@ final class PullRequestStore {
     /// ⌘R: 一覧と通知を条件なしで取得し直す。
     func refreshAll() async {
         guard let token else { return }
-        filter = RepositoryFilter(defaults: .standard)
+        filter = RepositoryFilter(defaults: defaults)
         isLoading = true
         defer { isLoading = false }
         do {
@@ -142,7 +157,7 @@ final class PullRequestStore {
     private func poll() async {
         guard let token else { return }
         do {
-            let newFilter = RepositoryFilter(defaults: .standard)
+            let newFilter = RepositoryFilter(defaults: defaults)
             let filterChanged = newFilter != filter
             filter = newFilter
 
@@ -179,7 +194,7 @@ final class PullRequestStore {
         let client = NotificationsClient(token: token)
         let result = try await client.fetchUnread(
             ifNoneMatch: conditional ? etag : nil,
-            since: NotificationsClient.since(defaults: .standard)
+            since: NotificationsClient.since(defaults: defaults)
         )
         switch result {
         case .notModified(let interval, let rateLimit):

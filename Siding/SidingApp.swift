@@ -27,8 +27,9 @@ struct SidingApp: App {
 
     init() {
         // PullRequestStore がアーカイブや設定を読む前に、サンドボックスだったころのデータを持ってくる
-        SandboxMigration.migrateIfNeeded()
-        _store = State(initialValue: PullRequestStore())
+        SandboxMigration.migrateIfNeeded(defaults: .standard, appSupport: .applicationSupportDirectory)
+        _store = State(initialValue: PullRequestStore(
+            defaults: .standard, archiveURL: LiveStorage.archiveURL, tokenStorage: LiveStorage.token))
     }
 
     var body: some Scene {

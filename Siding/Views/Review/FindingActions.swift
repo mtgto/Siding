@@ -108,6 +108,6 @@ struct FindingActionHandler {
     }
 
     private func log(id: String?, kind: String) {
-        ReviewLog.shared.append(.claudeRequested(id: id, kind: kind), ref: list.ref, location: list.location)
+        LiveStorage.reviewLog.append(.claudeRequested(id: id, kind: kind), ref: list.ref, location: list.location)
     }
 }

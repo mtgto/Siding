@@ -38,7 +38,7 @@ struct FindingsListViewSnapshotTests {
         let list = FindingList(
             ref: ref, location: location, source: EmptyFindingsSource(), makeAPI: { nil },
             recordURL: recordURL, log: ReviewLog(url: dir.appending(path: "review-log.jsonl")),
-            now: { decidedAt })
+            now: { decidedAt }, footer: { "" })
         let file: [String: Any] = [
             "summary": [
                 "verdict": "fix_first", "commit": head,

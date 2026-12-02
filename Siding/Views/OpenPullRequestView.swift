@@ -61,7 +61,7 @@ struct OpenPullRequestView: View {
 /// ファイルメニューの「最近開いた PR」
 struct RecentPullRequestsMenu: View {
     @Environment(\.openWindow) private var openWindow
-    @State private var recents = RecentPullRequestStore.shared
+    @State private var recents = LiveStorage.recentPullRequests
 
     var body: some View {
         Menu("最近開いた PR") {

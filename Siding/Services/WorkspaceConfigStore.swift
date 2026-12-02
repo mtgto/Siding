@@ -6,8 +6,6 @@ import os
 /// 1 つのリポジトリに複数の置き場所を持てる
 @Observable
 final class WorkspaceConfigStore {
-    static let shared = WorkspaceConfigStore(defaults: .standard)
-
     private static let key = "WorkspaceConfigs"
 
     private(set) var configs: [UUID: WorkspaceConfig]

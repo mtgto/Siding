@@ -3,13 +3,8 @@ import os
 
 /// 指摘の決定を「PR + 置き場所」ごとの JSON ファイルに保存する (`ArchiveStore` と同じ流儀)。
 nonisolated enum FindingRecordStore {
-    /// Application Support/Siding/findings
-    static var defaultRoot: URL {
-        URL.applicationSupportDirectory.appending(path: "Siding/findings")
-    }
-
     /// `<root>/<owner>/<name>/pr-<n>@<location>.json`
-    static func url(for ref: PRRef, location: UUID, root: URL = defaultRoot) -> URL {
+    static func url(for ref: PRRef, location: UUID, root: URL) -> URL {
         root.appending(path: ref.owner).appending(path: ref.name)
             .appending(path: "pr-\(ref.number)@\(location.uuidString).json")
     }
