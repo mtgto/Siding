@@ -127,16 +127,20 @@ nonisolated enum ClaudeLauncher {
         oneLine("指摘ファイル \(path) を Siding が読めませんでした (\(problems.joined(separator: "、")))。追加の指示の形式どおりに書き直して")
     }
 
-    /// 起動するモデル。PR を開くとすぐにレビューが走るので、試している間は安いモデルにしておく。
-    /// 起動オプションを選べるようにするのは README の TODO
-    static let model = "haiku"
+    /// モデルを選ぶ引数。Xcode からのデバッグ実行では PR を開くたびにレビューが走るので安い Haiku にし、
+    /// リリースビルドでは何も渡さず利用者の claude の設定に従う
+    #if DEBUG
+    static let modelArguments = ["--model", "haiku"]
+    #else
+    static let modelArguments: [String] = []
+    #endif
 
     /// 起動する claude の argv。初回は `--session-id` と依頼文、2 回目以降は `--resume` で同じ会話に戻る。
     /// シェルを通さずに位置パラメータとして渡すので、クォートしない
     /// - Parameter executable: テストで `claude` の代わりに使うコマンド
     static func command(record: ClaudeSessionRecord, systemPrompt: String, initialPrompt: String?, executable: String = "claude") -> [String] {
         let id = record.sessionID.uuidString.lowercased()
-        var words = [executable, "--model", model]
+        var words = [executable] + modelArguments
         words += record.hasStarted ? ["--resume", id] : ["--session-id", id]
         words += ["--append-system-prompt", systemPrompt]
         if !record.hasStarted, let initialPrompt {

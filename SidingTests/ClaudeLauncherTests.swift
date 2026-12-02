@@ -28,13 +28,13 @@ struct ClaudeLauncherTests {
     @Test func firstLaunchUsesSessionIDAndInitialPrompt() {
         let record = ClaudeSessionRecord(sessionID: sessionID, hasStarted: false)
         let command = ClaudeLauncher.command(record: record, systemPrompt: "SYS", initialPrompt: "INIT")
-        #expect(command == ["claude", "--model", "haiku", "--session-id", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "--append-system-prompt", "SYS", "INIT"])
+        #expect(command == ["claude"] + ClaudeLauncher.modelArguments + ["--session-id", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "--append-system-prompt", "SYS", "INIT"])
     }
 
     @Test func laterLaunchResumesWithoutInitialPrompt() {
         let record = ClaudeSessionRecord(sessionID: sessionID, hasStarted: true)
         let command = ClaudeLauncher.command(record: record, systemPrompt: "SYS", initialPrompt: "INIT")
-        #expect(command == ["claude", "--model", "haiku", "--resume", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "--append-system-prompt", "SYS"])
+        #expect(command == ["claude"] + ClaudeLauncher.modelArguments + ["--resume", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "--append-system-prompt", "SYS"])
     }
 
     @Test func systemPromptContainsFindingsPathAndNoPostRule() {
@@ -78,7 +78,7 @@ struct ClaudeLauncherTests {
         let (pwd, rest) = (lines[0], lines[1])
         #expect(pwd == worktree)
         let args = rest.split(separator: "\0", omittingEmptySubsequences: false).dropLast().map(String.init)
-        #expect(args == ["xterm-256color", "--model", "haiku", "--session-id", sessionID.uuidString.lowercased(), "--append-system-prompt", system, initial])
+        #expect(args == ["xterm-256color"] + ClaudeLauncher.modelArguments + ["--session-id", sessionID.uuidString.lowercased(), "--append-system-prompt", system, initial])
     }
 
     private func finding(line: Int? = 42, commit: String? = "abcdef1234567", title: String = "N+1 クエリ") -> Finding {

@@ -94,9 +94,10 @@ struct ClaudePaneTests {
         #expect(h.pane.state == .running)
         let launch = try #require(h.terminals.first?.launch)
         #expect(launch.executable == "/bin/sh")
-        try #require(launch.args.count == 12)
+        let model = ClaudeLauncher.modelArguments
+        try #require(launch.args.count == 10 + model.count)
         #expect(Array(launch.args.prefix(5)) == ["-lc", ClaudeLauncher.terminalScript, "sh", "/w/octo/app/pr-12/worktree", "claude"])
-        #expect(Array(launch.args[5...7]) == ["--model", "haiku", "--session-id"])
+        #expect(Array(launch.args[5...(5 + model.count)]) == model + ["--session-id"])
         #expect(try #require(launch.args.last).hasPrefix("https://github.com/octo/app/pull/12 をレビューして"))
         #expect(launch.environment["PATH"] == "/usr/bin:/bin")
         #expect(launch.environment["TERM"] == "xterm-256color")
