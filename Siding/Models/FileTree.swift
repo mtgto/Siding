@@ -1,4 +1,3 @@
-import Foundation
 
 /// 変更ファイルのツリーの 1 ノード。`children` が nil ならファイル。
 /// `List(_:children:)` / `OutlineGroup` にそのまま渡せる形にしている。

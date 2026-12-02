@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// 設定ウィンドウの「Claude」タブ。リポジトリの置き場所を追加・編集・削除する。

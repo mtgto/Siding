@@ -1,4 +1,3 @@
-import Foundation
 
 /// Claude Code が指摘ファイルの `summary` に書き出す、PR 全体の総評。
 /// 書式は `ClaudeLauncher.systemPrompt` と合わせる

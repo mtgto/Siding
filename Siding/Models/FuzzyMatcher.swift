@@ -1,4 +1,3 @@
-import Foundation
 
 nonisolated struct FuzzyMatch: Sendable, Equatable {
     let candidate: String
