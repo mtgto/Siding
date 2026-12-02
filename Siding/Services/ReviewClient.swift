@@ -242,9 +242,15 @@ nonisolated struct ReviewClient: Sendable {
             return .tooLarge
         default:
             if data.count > maxContentBytes { return .tooLarge }
-            guard let text = String(data: data, encoding: .utf8), !text.contains("\0") else { return .binary }
+            guard !data.contains(0), let text = decodeText(data) else { return .binary }
             return .text(text)
         }
+    }
+
+    /// UTF-8 で読めなければ EUC-JP、Shift_JIS の順に試す。どれでも読めなければ nil。
+    /// Shift_JIS は EUC-JP のバイト列も読めてしまうが、逆は読めないので EUC-JP を先に試す
+    static func decodeText(_ data: Data) -> String? {
+        [String.Encoding.utf8, .japaneseEUC, .shiftJIS].lazy.compactMap { String(data: data, encoding: $0) }.first
     }
 
     private static let lastReviewDocument = """

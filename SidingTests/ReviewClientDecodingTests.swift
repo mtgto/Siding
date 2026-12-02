@@ -175,6 +175,12 @@ struct ReviewClientDecodingTests {
         #expect(error?.localizedDescription == "GitHub がアクセスを拒否しました (HTTP 403)。 API rate limit exceeded for user ID 1.")
     }
 
+    @Test(arguments: [String.Encoding.shiftJIS, .japaneseEUC])
+    func contentDecodesJapaneseLegacyEncodings(_ encoding: String.Encoding) throws {
+        let text = "# 日本語のコメント\nputs 'こんにちは'\n"
+        #expect(try ReviewClient.fileContent(data: text.data(using: encoding)!, status: 200) == .text(text))
+    }
+
     @Test func contentDecodesUTF8TextAndDetectsBinary() throws {
         #expect(try ReviewClient.fileContent(data: Data("puts 1\n".utf8), status: 200) == .text("puts 1\n"))
         #expect(try ReviewClient.fileContent(data: Data([0xFF, 0xFE, 0x00, 0x01]), status: 200) == .binary)
