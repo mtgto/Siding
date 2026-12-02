@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite-plus';
 
 // アプリのリソースはフラットにコピーされるので、index.html と JS / CSS だけの平らな構成で出力する。
@@ -11,6 +12,17 @@ export default defineConfig({
     options: { typeAware: true, typeCheck: true },
   },
   base: './',
+  // @pierre/diffs はワーカーの中では言語を解決せず、メインスレッドで解決したものを渡す。
+  // ワーカーに Shiki の全言語 (約 8MB) が入らないよう、空のモジュールに差し替える
+  worker: {
+    plugins: () => [
+      {
+        name: 'no-shiki-langs-in-worker',
+        enforce: 'pre',
+        resolveId: (id) => (id === 'shiki/langs' ? fileURLToPath(new URL('src/worker-langs-stub.ts', import.meta.url)) : null),
+      },
+    ],
+  },
   build: {
     outDir: '../Siding/DiffViewDist',
     emptyOutDir: true,
