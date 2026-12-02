@@ -133,14 +133,14 @@ final class ReviewSession {
         self.dataSource = dataSource
         do {
             let detail = try await dataSource.detail(ref)
-            async let mergeBase = dataSource.mergeBase(ref, base: detail.baseSHA, head: detail.headSHA)
+            async let mergeBase = Self.fetchMergeBase(dataSource, ref: ref, detail: detail)
             async let files = dataSource.files(ref)
             async let conversation = dataSource.conversation(ref)
             async let threads = dataSource.reviewThreads(ref)
             async let lastReviewed = Self.fetchLastReviewedCommit(dataSource, ref: ref)
             async let viewed = Self.fetchViewedStates(dataSource, ref: ref)
             let loadedFiles = try await files
-            self.baseCommit = try await mergeBase
+            self.baseCommit = await mergeBase
             self.conversation = try await conversation
             setThreads(try await threads)
             self.files = loadedFiles
@@ -156,6 +156,17 @@ final class ReviewSession {
         } catch {
             Log.store.error("review load failed ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
             state = .failed(Self.message(for: error))
+        }
+    }
+
+    /// compare API が重くて失敗しても読み込みは失敗にしない。base ブランチの先頭で代わりにする
+    /// (base が PR の分岐後に進んでいると、その分も差分に混ざる)
+    private static func fetchMergeBase(_ dataSource: any ReviewDataSource, ref: PRRef, detail: PRDetail) async -> String {
+        do {
+            return try await dataSource.mergeBase(ref, base: detail.baseSHA, head: detail.headSHA)
+        } catch {
+            Log.store.error("merge base failed, using the base branch tip instead ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            return detail.baseSHA
         }
     }
 

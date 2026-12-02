@@ -55,7 +55,9 @@ private actor FakeDataSource: ReviewDataSource {
         if holdFetches { await withCheckedContinuation { fetchWaiters.append($0) } }
         return try result.get()
     }
-    func mergeBase(_ ref: PRRef, base: String, head: String) async throws -> String { "mergeBase" }
+    var mergeBaseResult: Result<String, any Error> = .success("mergeBase")
+    func mergeBase(_ ref: PRRef, base: String, head: String) async throws -> String { try mergeBaseResult.get() }
+    func setMergeBase(_ result: Result<String, any Error>) { mergeBaseResult = result }
     func files(_ ref: PRRef) async throws -> [FileChange] { files }
     func conversation(_ ref: PRRef) async throws -> [ConversationItem] { conversationItems }
     func reviewThreads(_ ref: PRRef) async throws -> [ReviewThread] {
@@ -115,6 +117,21 @@ struct ReviewSessionTests {
 
     private func change(_ path: String, previousPath: String? = nil, status: FileChangeStatus = .modified) -> FileChange {
         FileChange(path: path, previousPath: previousPath, status: status, additions: 1, deletions: 1, hasPatch: true)
+    }
+
+    @Test func usesTheBaseBranchTipWhenMergeBaseFails() async {
+        let source = FakeDataSource()
+        await source.setMergeBase(.failure(GitHubError.http(status: 504)))
+        await source.configure(files: [change("a.rb")], contents: ["baseTip:a.rb": .text("old"), "head:a.rb": .text("new")])
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(session.state == .loaded)
+        let display = await session.content(for: "a.rb")
+        guard case .diff(let payload) = display else {
+            Issue.record("expected diff, got \(display)")
+            return
+        }
+        #expect(payload.baseContent == "old")
     }
 
     @Test func loadsDetailFilesConversationAndThreads() async {

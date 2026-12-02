@@ -17,8 +17,9 @@ nonisolated struct ReviewClient: Sendable {
         return try Self.parseDetail(data)
     }
 
+    /// merge base だけが要るので、コミットの一覧は 1 件に絞って応答を小さくする
     func mergeBase(_ ref: PRRef, base: String, head: String) async throws -> String {
-        let data = try await get("/repos/\(ref.repository)/compare/\(base)...\(head)")
+        let data = try await get("/repos/\(ref.repository)/compare/\(base)...\(head)", query: ["per_page": "1"])
         return try Self.parseMergeBase(data)
     }
 
