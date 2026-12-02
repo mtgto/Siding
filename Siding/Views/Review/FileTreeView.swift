@@ -119,6 +119,7 @@ private struct FileRow: View {
             if let setViewed {
                 Button(viewedState == .viewed ? "Viewed を外す" : "Viewed にする") { setViewed(change.path, viewedState != .viewed) }
             }
+            Button("パスをコピー", systemImage: "doc.on.doc") { NSPasteboard.general.copyString(change.path) }
         }
     }
 

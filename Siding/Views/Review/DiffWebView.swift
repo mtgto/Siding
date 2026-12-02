@@ -117,6 +117,8 @@ final class DiffWebController {
             if let id = message["commentId"] as? String { onEditComment(id) }
         case "deleteComment":
             if let id = message["commentId"] as? String { onDeleteComment(id) }
+        case "copyPath":
+            if let path = message["path"] as? String { NSPasteboard.general.copyString(path) }
         case "lineClicked":
             // 行の選択はフェーズ 3 (指摘) で使う。いまはログだけ
             Log.review.debug("line clicked \(String(describing: message), privacy: .public)")
@@ -135,6 +137,14 @@ final class DiffWebController {
 
 extension Log {
     static let review = Logger(subsystem: "net.mtgto.Siding", category: "review")
+}
+
+extension NSPasteboard {
+    func copyString(_ string: String) {
+        clearContents()
+        setString(string, forType: .string)
+        Log.review.notice("copied to the clipboard: \(string, privacy: .public)")
+    }
 }
 
 /// バンドルした差分ビュー (Siding/DiffViewDist の index.html と diffview.js) を `siding-diff://app/<ファイル名>` で配る。

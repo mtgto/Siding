@@ -41,6 +41,21 @@ a {
 .file {
   margin: 0;
 }
+.copy-path {
+  display: flex;
+  padding: 4px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.copy-path:hover {
+  color: var(--fg);
+}
+.copy-path.copied {
+  color: var(--ok);
+}
 .overview {
   padding: 16px 24px;
   max-width: 960px;

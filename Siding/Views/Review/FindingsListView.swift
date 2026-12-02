@@ -496,10 +496,7 @@ struct CopyFindingIDButton: View {
     let id: String
 
     var body: some View {
-        Button("ID “\(id)” をコピー") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(id, forType: .string)
-        }
+        Button("ID “\(id)” をコピー") { NSPasteboard.general.copyString(id) }
     }
 }
 

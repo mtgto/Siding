@@ -82,4 +82,5 @@ export type OutgoingMessage =
   | { type: 'editComment'; commentId: string }
   | { type: 'deleteComment'; commentId: string }
   | { type: 'openURL'; url: string }
+  | { type: 'copyPath'; path: string }
   | { type: 'error'; message: string };

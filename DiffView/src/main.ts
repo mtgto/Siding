@@ -78,6 +78,34 @@ const threadHandlers: ThreadHandlers = {
   deleteComment: (commentId) => post({ type: 'deleteComment', commentId }),
 };
 
+// octicons (@primer/octicons) の copy-16 と check-16
+const copyIcon =
+  '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>';
+const checkIcon =
+  '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>';
+
+/** ファイル名の右のコピーボタン。GitHub と同じく、押したらしばらくチェックマークにする */
+function renderCopyPathButton(path: string): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.className = 'copy-path';
+  button.title = 'パスをコピー';
+  button.setAttribute('aria-label', 'パスをコピー');
+  button.innerHTML = copyIcon;
+  let timer: number | undefined;
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    post({ type: 'copyPath', path });
+    button.innerHTML = checkIcon;
+    button.classList.add('copied');
+    clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      button.innerHTML = copyIcon;
+      button.classList.remove('copied');
+    }, 1500);
+  });
+  return button;
+}
+
 function renderLineAnnotation(threads: Annotation['threads'], findings: FindingPayload[]): HTMLElement {
   const container = document.createElement('div');
   if (findings.length > 0) {
@@ -178,6 +206,7 @@ function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPa
       expandUnchanged: options.expandAll,
       themeType: 'system',
       hunkSeparators: 'line-info',
+      renderHeaderFilenameSuffix: () => renderCopyPathButton(file.path),
       renderAnnotation(annotation) {
         const metadata = annotation.metadata;
         if (!metadata) return undefined;
