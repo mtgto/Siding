@@ -90,8 +90,8 @@ nonisolated struct ReviewClient: Sendable {
         let (data, response) = try await GitHubAPI.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
         Log.network.info("GET contents status=\(http.statusCode, privacy: .public) path=\(path, privacy: .public)")
-        if http.statusCode == 401 { throw GitHubError.unauthorized }
-        if ![200, 403, 404].contains(http.statusCode) { throw GitHubError.http(status: http.statusCode) }
+        // 403 と 404 は fileContent で内容の状態として読む
+        if ![403, 404].contains(http.statusCode) { try GitHubError.check(http, body: data) }
         return try Self.fileContent(data: data, status: http.statusCode)
     }
 
@@ -115,12 +115,8 @@ nonisolated struct ReviewClient: Sendable {
         let (data, response) = try await GitHubAPI.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
         Log.network.info("GET \(path, privacy: .public) status=\(http.statusCode, privacy: .public)")
-        switch http.statusCode {
-        case 200: return data
-        case 401: throw GitHubError.unauthorized
-        case 403: throw GitHubError.forbidden(body: data)
-        default: throw GitHubError.http(status: http.statusCode)
-        }
+        try GitHubError.check(http, body: data)
+        return data
     }
 
     /// 配列を返す API を 100 件ずつたどり、各ページの応答をそのまま返す。100 件に満たないページで止める
@@ -146,11 +142,8 @@ nonisolated struct ReviewClient: Sendable {
         let (data, response) = try await GitHubAPI.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
         Log.network.info("POST graphql \(operation, privacy: .public) status=\(http.statusCode, privacy: .public)")
-        switch http.statusCode {
-        case 200: return data
-        case 401: throw GitHubError.unauthorized
-        default: throw GitHubError.http(status: http.statusCode)
-        }
+        try GitHubError.check(http, body: data)
+        return data
     }
 
     // MARK: - Parsing

@@ -37,11 +37,7 @@ nonisolated struct GitHubClient: Sendable {
         let (data, response) = try await GitHubAPI.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
         Log.network.info("POST graphql search status=\(http.statusCode, privacy: .public) query=\(query, privacy: .public) rateLimitRemaining=\(http.value(forHTTPHeaderField: "X-RateLimit-Remaining") ?? "-", privacy: .public)")
-        switch http.statusCode {
-        case 200: break
-        case 401: throw GitHubError.unauthorized
-        default: throw GitHubError.http(status: http.statusCode)
-        }
+        try GitHubError.check(http, body: data)
         return (try await Self.decodeSearch(data), RateLimit(response: http))
     }
 

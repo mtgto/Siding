@@ -24,9 +24,17 @@ nonisolated enum GitHubError: LocalizedError, Sendable {
     }
 }
 
-/// レスポンスヘッダ X-RateLimit-* から読む rate limit の状態。
-/// REST (core) と GraphQL は上限が別々。
 extension GitHubError {
+    /// 2xx 以外の応答をエラーにする
+    static func check(_ response: HTTPURLResponse, body: Data) throws {
+        switch response.statusCode {
+        case 200..<300: return
+        case 401: throw GitHubError.unauthorized
+        case 403: throw forbidden(body: body)
+        default: throw GitHubError.http(status: response.statusCode)
+        }
+    }
+
     /// 403 の応答本文 (`{"message": ...}`) から理由を読む
     static func forbidden(body: Data) -> GitHubError {
         struct Body: Decodable { let message: String? }
@@ -34,6 +42,8 @@ extension GitHubError {
     }
 }
 
+/// レスポンスヘッダ X-RateLimit-* から読む rate limit の状態。
+/// REST (core) と GraphQL は上限が別々。
 nonisolated struct RateLimit: Equatable, Sendable {
     let limit: Int
     let remaining: Int
