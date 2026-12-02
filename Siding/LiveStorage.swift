@@ -2,7 +2,7 @@ import Foundation
 
 /// 本物の保存先 (UserDefaults.standard、Keychain、Application Support)。
 /// アプリ層 (SidingApp とビュー) だけが参照して、Models・Services・Stores には既定値なしの引数で渡す。
-/// テストが渡し忘れたらコンパイルが通らないようにするため
+/// テストが渡し忘れたらコンパイルが通らないようにするため (scripts/check-real-storage.sh で検査する)
 enum LiveStorage {
     /// Application Support/Siding
     private static let directory = URL.applicationSupportDirectory.appending(path: "Siding")

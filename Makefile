@@ -10,6 +10,7 @@
 # 使い方:
 #   make diffview  # 差分ビューの JS (Siding/DiffViewDist) を作る。開発時もアプリのビルド前に必要
 #   make release   # build/Siding-<version>.dmg を作る
+#   make lint      # Models・Services・Stores が本物の保存先 (UserDefaults.standard など) に触れていないかを調べる
 #   make clean
 
 PROJECT := Siding.xcodeproj
@@ -28,7 +29,7 @@ SIGN_IDENTITY ?= Developer ID Application
 VERSION = $(shell /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$(APP)/Contents/Info.plist")
 DMG = $(BUILD_DIR)/Siding-$(VERSION).dmg
 
-.PHONY: release archive export dmg clean diffview
+.PHONY: release archive export dmg clean diffview lint
 
 release: dmg
 
@@ -66,3 +67,6 @@ dmg: export
 
 clean:
 	rm -rf $(BUILD_DIR)
+
+lint:
+	scripts/check-real-storage.sh
