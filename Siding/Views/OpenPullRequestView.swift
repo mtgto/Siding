@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 
 /// URL を貼って PR のレビューウィンドウを開く。一覧に出ない PR (クローズ済み、監視していないリポジトリ) も開ける
@@ -54,6 +55,28 @@ struct OpenPullRequestView: View {
     private func close() {
         text = ""
         dismissWindow(id: Self.windowID)
+    }
+}
+
+/// ファイルメニューの「最近開いた PR」
+struct RecentPullRequestsMenu: View {
+    @Environment(\.openWindow) private var openWindow
+    @State private var recents = RecentPullRequestStore.shared
+
+    var body: some View {
+        Menu("最近開いた PR") {
+            ForEach(recents.items, id: \.ref) { item in
+                Button {
+                    Log.review.info("opening a recent pull request \(item.ref.repository, privacy: .public)#\(item.ref.number, privacy: .public)")
+                    openWindow(value: item.ref)
+                } label: {
+                    Text(verbatim: "\(item.title) (\(item.ref.repository)#\(item.ref.number))")
+                }
+            }
+            Divider()
+            Button("メニューを消去") { recents.clear() }
+                .disabled(recents.items.isEmpty)
+        }
     }
 }
 

@@ -6,6 +6,7 @@
 - 未読は GitHub Notifications API で判定 (github.com 上の既読と同期)
 - PR はアプリ内 WebView (WebKit for SwiftUI) で表示
 - 一覧に出ない PR (クローズ済み、監視していないリポジトリ) も、ファイルメニューの「URL から PR を開く…」(⇧⌘O) で URL か `owner/name#番号` を貼ればレビューウィンドウで開ける
+- ファイルメニューの「最近開いた PR」から、最近開いた 10 件の PR を開き直せる
 
 ## セットアップ
 
@@ -61,7 +62,6 @@ defaults write net.mtgto.Siding NotificationsSinceDays -int 14
 ### レビューウィンドウ
 
 - PR概要を右サイドバーや別ウィンドウにも表示できるようにする
-- ファイルメニューに「最近開いた PR」のサブメニューを置く。macOS 標準の最近使った書類 (`NSDocumentController`) はファイルの URL 前提なので使わず、開いた PR を UserDefaults に最近の 10 件ほど覚えて自前で作る
 - 1 つのスレッドの中のコメントが 100 件を超えると、それ以降が表示されない (スレッドの中のコメントはページングしていない)
 - リネーム元のパスがツールチップでしか見えない
 - Shiki の言語を絞って、差分ビューのバンドル (約 22MB) を小さくしたい

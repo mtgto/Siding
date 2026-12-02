@@ -19,6 +19,7 @@ struct SidingApp: App {
         .commands {
             CommandGroup(after: .newItem) {
                 OpenPullRequestMenuItem()
+                RecentPullRequestsMenu()
             }
             CommandGroup(after: .toolbar) {
                 Button("一覧を再読み込み") {

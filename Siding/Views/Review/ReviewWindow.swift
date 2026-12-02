@@ -434,6 +434,7 @@ struct ReviewWindow: View {
         if let detail = session.detail { claude?.update(detail: detail) }
         quickOpenIndex = FuzzyIndex([QuickOpenView.overviewCandidate] + session.displayedFiles.map(\.path))
         if session.state == .loaded {
+            if let detail = session.detail { RecentPullRequestStore.shared.record(ref, title: detail.title) }
             threadsFetchedAt = startedAt
             findingList?.reconcile(threads: session.threads, fetchedAt: startedAt)
             logWindowOpenedOnce(session)
