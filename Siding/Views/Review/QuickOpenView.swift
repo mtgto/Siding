@@ -7,12 +7,12 @@ struct QuickOpenView: View {
     let onSelect: (ReviewItem) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    /// クエリが変わったときだけ計算し直す (上下キーで選ぶたびに走らせない)
+    @State private var results: [FuzzyMatch] = []
     @State private var highlighted = 0
     @FocusState private var focused: Bool
 
     static let overviewCandidate = "PR概要"
-
-    private var results: [FuzzyMatch] { index.match(query) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,7 +21,10 @@ struct QuickOpenView: View {
                 .font(.title3)
                 .padding(12)
                 .focused($focused)
-                .onChange(of: query) { _, _ in highlighted = 0 }
+                .onChange(of: query, initial: true) { _, query in
+                    results = index.match(query)
+                    highlighted = 0
+                }
                 .onKeyPress(.downArrow) {
                     highlighted = min(highlighted + 1, max(results.count - 1, 0))
                     return .handled
