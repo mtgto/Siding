@@ -83,6 +83,13 @@ nonisolated enum PRState: Sendable, Equatable {
     case open, closed, merged
 }
 
+/// レビュー中の一覧に出す PR のタイトルと状態
+nonisolated struct PRSummary: Sendable, Equatable {
+    let title: String
+    let state: PRState
+    let url: URL
+}
+
 nonisolated enum FileChangeStatus: String, Sendable {
     case added, removed, modified, renamed, copied, changed, unchanged
 }

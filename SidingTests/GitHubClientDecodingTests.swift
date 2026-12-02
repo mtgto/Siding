@@ -30,6 +30,50 @@ struct GitHubClientDecodingTests {
         }
     }
 
+    @Test func summariesBodyPassesEachPullRequestAsVariables() throws {
+        // query に埋め込まれると壊れる owner
+        let refs = [PRRef(owner: #"o") { x }"#, name: "app", number: 12), PRRef(owner: "octo", name: "lib", number: 3)]
+        let body = try JSONSerialization.jsonObject(with: GitHubClient.summariesBody(refs)) as? [String: Any]
+        let query = try #require(body?["query"] as? String)
+        let variables = try #require(body?["variables"] as? [String: Any])
+        #expect(query.contains("p0: repository(owner: $o0, name: $n0) { pullRequest(number: $p0) { title state url } }"))
+        #expect(query.contains("p1: repository(owner: $o1, name: $n1) { pullRequest(number: $p1) { title state url } }"))
+        #expect(!query.contains("{ x }"))
+        #expect(variables["o0"] as? String == #"o") { x }"#)
+        #expect(variables["n0"] as? String == "app")
+        #expect(variables["p0"] as? Int == 12)
+        #expect(variables["o1"] as? String == "octo")
+        #expect(variables["n1"] as? String == "lib")
+        #expect(variables["p1"] as? Int == 3)
+    }
+
+    @Test func parsesSummariesAndOmitsPullRequestsNotFound() throws {
+        let refs = (1...5).map { PRRef(owner: "o", name: "r", number: $0) }
+        // 見つからない PR は null になり、errors も返る
+        let json = """
+        {"data":{
+          "p0":{"pullRequest":{"title":"Open one","state":"OPEN","url":"https://github.com/o/r/pull/1"}},
+          "p1":{"pullRequest":{"title":"Merged one","state":"MERGED","url":"https://github.com/o/r/pull/2"}},
+          "p2":{"pullRequest":null},
+          "p3":null,
+          "p4":{"pullRequest":{"title":"Closed one","state":"CLOSED","url":"https://github.com/o/r/pull/5"}}
+        },"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a PullRequest with the number of 3."}]}
+        """
+        let summaries = try GitHubClient.parseSummaries(Data(json.utf8), refs: refs)
+        #expect(summaries == [
+            refs[0]: PRSummary(title: "Open one", state: .open, url: URL(string: "https://github.com/o/r/pull/1")!),
+            refs[1]: PRSummary(title: "Merged one", state: .merged, url: URL(string: "https://github.com/o/r/pull/2")!),
+            refs[4]: PRSummary(title: "Closed one", state: .closed, url: URL(string: "https://github.com/o/r/pull/5")!),
+        ])
+    }
+
+    @Test func summariesThrowWhenNoDataComesBack() {
+        let json = #"{"data":null,"errors":[{"message":"Bad credentials"}]}"#
+        #expect(throws: GitHubError.self) {
+            try GitHubClient.parseSummaries(Data(json.utf8), refs: [PRRef(owner: "o", name: "r", number: 1)])
+        }
+    }
+
     @Test func parsesRateLimitHeaders() throws {
         let url = try #require(URL(string: "https://api.github.com/notifications"))
         let response = try #require(HTTPURLResponse(url: url, statusCode: 304, httpVersion: nil, headerFields: [
