@@ -186,6 +186,7 @@ final class ClaudePane {
             return
         }
 
+        Log.store.info("claude launched ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) resume=\(record.hasStarted, privacy: .public) model=\(ClaudeLauncher.modelArguments.last ?? "default", privacy: .public)")
         launchedWithResume = record.hasStarted
         launchedAt = now()
         terminal = makeTerminal(TerminalLaunch(executable: executable, args: Array(argv.dropFirst()), environment: env), self)
