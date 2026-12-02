@@ -7,8 +7,8 @@ nonisolated struct ReviewClient: Sendable {
 
     /// これより大きいファイルは差分を表示しない
     static let maxContentBytes = 1_048_576
-    /// files API の上限は 3000 件 (100 件 × 30 ページ)
-    static let maxFilePages = 30
+    /// files API の上限は 3000 件 (100 件 × 30 ページ)。会話のコメントやレビューも同じだけ取る
+    static let maxPages = 30
 
     // MARK: - API
 
@@ -36,21 +36,14 @@ nonisolated struct ReviewClient: Sendable {
     }
 
     func files(_ ref: PRRef) async throws -> [FileChange] {
-        var result: [FileChange] = []
-        for page in 1...Self.maxFilePages {
-            let data = try await get("/repos/\(ref.repository)/pulls/\(ref.number)/files", query: ["per_page": "100", "page": "\(page)"])
-            let batch = try Self.parseFiles(data)
-            result += batch
-            if batch.count < 100 { break }
-        }
-        return result
+        try await getPages("/repos/\(ref.repository)/pulls/\(ref.number)/files").flatMap { try Self.parseFiles($0) }
     }
 
     func conversation(_ ref: PRRef) async throws -> [ConversationItem] {
-        async let comments = get("/repos/\(ref.repository)/issues/\(ref.number)/comments", query: ["per_page": "100"], accept: "application/vnd.github.full+json")
-        async let reviews = get("/repos/\(ref.repository)/pulls/\(ref.number)/reviews", query: ["per_page": "100"], accept: "application/vnd.github.full+json")
-        return Self.mergeConversation(comments: try Self.parseIssueComments(try await comments),
-                                      reviews: try Self.parseReviews(try await reviews))
+        async let comments = getPages("/repos/\(ref.repository)/issues/\(ref.number)/comments", accept: "application/vnd.github.full+json")
+        async let reviews = getPages("/repos/\(ref.repository)/pulls/\(ref.number)/reviews", accept: "application/vnd.github.full+json")
+        return Self.mergeConversation(comments: try await comments.flatMap { try Self.parseIssueComments($0) },
+                                      reviews: try await reviews.flatMap { try Self.parseReviews($0) })
     }
 
     func reviewThreads(_ ref: PRRef) async throws -> [ReviewThread] {
@@ -70,7 +63,7 @@ nonisolated struct ReviewClient: Sendable {
         var pullRequestID = ""
         var states: [String: FileViewedState] = [:]
         var cursor: String?
-        for _ in 1...Self.maxFilePages {
+        for _ in 1...Self.maxPages {
             let variables = ViewedStatesVariables(owner: ref.owner, name: ref.name, number: ref.number, after: cursor)
             let data = try await graphQL(ViewedStatesRequest(query: Self.viewedStatesDocument, variables: variables), operation: "viewedStates")
             let page = try Self.parseViewedStates(data)
@@ -128,6 +121,22 @@ nonisolated struct ReviewClient: Sendable {
         case 403: throw GitHubError.forbidden(body: data)
         default: throw GitHubError.http(status: http.statusCode)
         }
+    }
+
+    /// 配列を返す API を 100 件ずつたどり、各ページの応答をそのまま返す。100 件に満たないページで止める
+    private func getPages(_ path: String, accept: String? = nil) async throws -> [Data] {
+        var pages: [Data] = []
+        for page in 1...Self.maxPages {
+            let data = try await get(path, query: ["per_page": "100", "page": "\(page)"], accept: accept)
+            pages.append(data)
+            if try Self.isLastPage(data) { break }
+        }
+        return pages
+    }
+
+    static func isLastPage(_ data: Data) throws -> Bool {
+        guard let items = try JSONSerialization.jsonObject(with: data) as? [Any] else { throw GitHubError.invalidResponse }
+        return items.count < 100
     }
 
     func graphQL(_ body: some Encodable, operation: String) async throws -> Data {

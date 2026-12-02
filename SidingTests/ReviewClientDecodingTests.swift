@@ -169,6 +169,14 @@ struct ReviewClientDecodingTests {
         #expect(PRRef(pullRequest: pr) == nil)
     }
 
+    @Test func pageWithFewerThan100ItemsIsTheLast() throws {
+        let items = { (count: Int) in Data("[\(Array(repeating: "{}", count: count).joined(separator: ","))]".utf8) }
+        #expect(try ReviewClient.isLastPage(items(99)))
+        #expect(try ReviewClient.isLastPage(items(0)))
+        #expect(try !ReviewClient.isLastPage(items(100)))
+        #expect(throws: GitHubError.self) { try ReviewClient.isLastPage(Data(#"{"message":"Not Found"}"#.utf8)) }
+    }
+
     @Test func contentReportsWhyAccessWasForbidden() {
         let body = Data(#"{"message":"API rate limit exceeded for user ID 1."}"#.utf8)
         let error = #expect(throws: GitHubError.self) { try ReviewClient.fileContent(data: body, status: 403) }
