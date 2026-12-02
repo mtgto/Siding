@@ -16,6 +16,8 @@ export default defineConfig({
     emptyOutDir: true,
     assetsDir: '',
     chunkSizeWarningLimit: 50_000,
+    // バンドルに入れた npm パッケージのライセンス表記。アプリのリソースに入る
+    license: { fileName: 'THIRD_PARTY_NOTICES-diffview.md' },
     rollupOptions: {
       output: {
         inlineDynamicImports: true,
