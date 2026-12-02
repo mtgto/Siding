@@ -67,6 +67,8 @@ final class FindingList {
     private let recordURL: URL
     private let log: ReviewLog
     private let now: () -> Date
+    /// 送るたびに読み直す (設定を変えたらすぐ効くように)
+    private let footer: () -> String
 
     /// 前回 ingest した内容 (外側の nil はまだ一度も ingest していない)
     private var lastData: Data??
@@ -85,7 +87,8 @@ final class FindingList {
 
     init(
         ref: PRRef, location: UUID, source: any FindingsSource, makeAPI: @escaping () -> (any PendingReviewAPI)?,
-        recordURL: URL, log: ReviewLog, now: @escaping () -> Date = Date.init
+        recordURL: URL, log: ReviewLog, now: @escaping () -> Date = Date.init,
+        footer: @escaping () -> String = { CommentFooter.saved }
     ) {
         self.ref = ref
         self.location = location
@@ -94,6 +97,7 @@ final class FindingList {
         self.recordURL = recordURL
         self.log = log
         self.now = now
+        self.footer = footer
         let record = FindingRecordStore.load(from: recordURL)
         self.record = record
         summary = record.summary
@@ -330,12 +334,13 @@ final class FindingList {
         defer { busyIDs.remove(id) }
 
         let review = try await Self.pendingReview(api: api, ref: ref, headSHA: headSHA)
+        let postedBody = CommentFooter.appending(footer(), to: body)
         let comment = NewReviewComment(
-            path: finding.path, body: body, line: finding.line, startLine: finding.startLine, side: finding.side)
+            path: finding.path, body: postedBody, line: finding.line, startLine: finding.startLine, side: finding.side)
         let commentID = try await api.addThread(reviewID: review.id, comment: comment)
 
         record.decisions[id] = FindingDecision(
-            state: .queued, finding: finding, dismissReason: nil, postedBody: body, commentID: commentID,
+            state: .queued, finding: finding, dismissReason: nil, postedBody: postedBody, commentID: commentID,
             reviewID: review.id, decidedAt: now())
         saveRecord()
         append(.findingDecided(finding, state: .queued, reason: nil))
@@ -425,7 +430,8 @@ final class FindingList {
         busyIDs.insert(id)
         defer { busyIDs.remove(id) }
 
-        let commentID = try await Self.addPendingReply(api: api, ref: ref, threadID: thread.id, body: body, headSHA: headSHA)
+        let commentID = try await Self.addPendingReply(
+            api: api, ref: ref, threadID: thread.id, body: CommentFooter.appending(footer(), to: body), headSHA: headSHA)
         append(.threadReplied(id: id, body: body))
         if let draft, record.decisions[id] != nil {
             record.decisions[id]?.answeredReplyDraft = draft
@@ -491,7 +497,8 @@ final class FindingList {
     /// 差分ビューから、指摘ではないスレッド (他の人のスレッドなど) に返信する。指摘ではないので行動ログには残さない
     func replyToThread(_ threadID: String, body: String, headSHA: String) async throws {
         guard let api = makeAPI() else { throw FindingListError.noToken }
-        try await Self.addPendingReply(api: api, ref: ref, threadID: threadID, body: body, headSHA: headSHA)
+        try await Self.addPendingReply(
+            api: api, ref: ref, threadID: threadID, body: CommentFooter.appending(footer(), to: body), headSHA: headSHA)
     }
 
     /// 差分ビューのスレッドの解決ボタンから。送信済みの指摘のスレッドなら `setResolved(_:resolved:)` と同じく記録し、

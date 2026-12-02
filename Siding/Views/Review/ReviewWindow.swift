@@ -227,7 +227,7 @@ struct ReviewWindow: View {
                     afterWrite: { await refreshAfterWrite(session) })
             } else if case .editComment(let commentID, let body, let title, let location) = sheet {
                 ReplySheet(
-                    title: title, location: location, initialText: body, actionLabel: "更新する",
+                    title: title, location: location, initialText: body, actionLabel: "更新する", appendsFooter: false,
                     send: { body in try await editPendingComment(commentID, body: body, in: session) },
                     afterWrite: { await refreshAfterWrite(session) })
             } else if let findingList {
@@ -472,7 +472,9 @@ struct ReviewWindow: View {
             try await findingList.replyToThread(threadID, body: body, headSHA: headSHA)
         } else {
             guard let api = Self.makeAPI() else { throw FindingListError.noToken }
-            try await FindingList.addPendingReply(api: api, ref: ref, threadID: threadID, body: body, headSHA: headSHA)
+            try await FindingList.addPendingReply(
+                api: api, ref: ref, threadID: threadID, body: CommentFooter.appending(CommentFooter.saved, to: body),
+                headSHA: headSHA)
         }
     }
 

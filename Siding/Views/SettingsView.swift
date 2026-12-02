@@ -25,6 +25,7 @@ struct SettingsView: View {
 private struct GeneralSettingsView: View {
     @Environment(PullRequestStore.self) private var store
     @State private var token = ""
+    @AppStorage(CommentFooter.key) private var commentFooter = ""
 
     var body: some View {
         Form {
@@ -54,6 +55,18 @@ private struct GeneralSettingsView: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            }
+
+            Section {
+                TextEditor(text: $commentFooter)
+                    .font(.body)
+                    .frame(minHeight: 60)
+            } header: {
+                Text("コメントのフッター")
+            } footer: {
+                Text("「指摘する」「返信する」で積むコメントの末尾に、空行を挟んで付けます。空なら付けません。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("対象の Org / リポジトリ") {

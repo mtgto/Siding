@@ -114,10 +114,12 @@ struct FindingListTests {
     private var recordURL: URL { dir.appending(path: "record.json") }
     private var log: ReviewLog { ReviewLog(url: dir.appending(path: "review-log.jsonl")) }
 
-    private func list(api: FakePendingReviewAPI? = nil, now: @escaping () -> Date = { Date(timeIntervalSince1970: 0) }) -> FindingList {
+    private func list(
+        api: FakePendingReviewAPI? = nil, now: @escaping () -> Date = { Date(timeIntervalSince1970: 0) }, footer: String = ""
+    ) -> FindingList {
         FindingList(
             ref: ref, location: location, source: EmptyFindingsSource(), makeAPI: { api },
-            recordURL: recordURL, log: log, now: now)
+            recordURL: recordURL, log: log, now: now, footer: { footer })
     }
 
     private func entry(
@@ -483,6 +485,34 @@ struct FindingListTests {
         #expect(edited["id"] as? String == "f1")
         #expect(edited["before"] as? String == original)
         #expect(edited["after"] as? String == "書き直した")
+    }
+
+    @Test func queueAppendsFooterToPostedBody() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api, footer: "Claude に書いてもらいました\n")
+        list.ingest(file([entry("f1")]))
+        let original = FindingComment.body(for: try #require(list.findings.first))
+        try await list.queue("f1", body: original, headSHA: head)
+        let posted = original + "\n\nClaude に書いてもらいました"
+        #expect(api.calls.last == .addThread(
+            reviewID: "R1", comment: NewReviewComment(path: "a.swift", body: posted, line: 10, startLine: nil, side: .right)))
+        #expect(list.queued.first?.postedBody == posted)
+        #expect(FindingRecordStore.load(from: recordURL).decisions["f1"]?.postedBody == posted)
+        // 利用者が本文を直していなければ、フッターが付いても編集とは記録しない
+        #expect(!logTypes().contains("finding_edited"))
+    }
+
+    @Test func blankFooterLeavesBodyUnchanged() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api, footer: " \n ")
+        list.ingest(file([entry("f1")]))
+        try await list.queue("f1", body: "本文\n", headSHA: head)
+        #expect(api.calls.last == .addThread(
+            reviewID: "R1", comment: NewReviewComment(path: "a.swift", body: "本文\n", line: 10, startLine: nil, side: .right)))
+        try await list.replyToThread("T-other", body: "返信", headSHA: head)
+        #expect(api.calls.last == .reply(reviewID: "R1", threadID: "T-other", body: "返信"))
     }
 
     @Test func queuedFindingSurvivesRemovalFromFile() async throws {
@@ -907,6 +937,32 @@ struct FindingListTests {
         drafted["reply_draft"] = "下書き"
         list.ingest(file([drafted]))
         #expect(list.replyDraftThreadIDs == ["T1"])
+    }
+
+    @Test func repliesAppendFooterButLogTheTypedBody() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api, footer: "フッター")
+        try await submitted(list, ids: ["f1": "a.swift"])
+        list.reconcile(
+            threads: [fullThread("T1", comments: [comment("C-a.swift", mine: true)])],
+            fetchedAt: Date(timeIntervalSince1970: 0))
+        try await list.reply("f1", body: "返信", headSHA: head)
+        #expect(api.calls.last == .reply(reviewID: "R1", threadID: "T1", body: "返信\n\nフッター"))
+        #expect(logRows("thread_replied").first?["body"] as? String == "返信")
+        try await list.replyToThread("T-other", body: "別の返信", headSHA: head)
+        #expect(api.calls.last == .reply(reviewID: "R1", threadID: "T-other", body: "別の返信\n\nフッター"))
+    }
+
+    @Test func editingQueuedCommentDoesNotAppendFooterAgain() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api, footer: "フッター")
+        list.ingest(file([entry("f1")]))
+        try await list.queue("f1", body: "前", headSHA: head)
+        try await list.editQueued("f1", body: "後\n\nフッター")
+        #expect(api.calls.last == .update(id: "C-a.swift", body: "後\n\nフッター"))
+        #expect(list.record.decisions["f1"]?.postedBody == "後\n\nフッター")
     }
 
     @Test func replyToOtherThreadQueuesWithoutLogging() async throws {

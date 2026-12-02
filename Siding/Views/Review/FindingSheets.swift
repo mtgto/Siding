@@ -36,6 +36,7 @@ struct QueueFindingSheet: View {
                 .font(.body.monospaced())
                 .frame(minHeight: 200)
                 .disabled(isWorking)
+            CommentFooterNote()
             if let errorMessage {
                 Text(errorMessage)
                     .foregroundStyle(.red)
@@ -113,6 +114,8 @@ struct ReplySheet: View {
     let title: String
     let location: String
     let actionLabel: String
+    /// 積むときにフッターが付く (積んだコメントの編集では付かない)
+    let appendsFooter: Bool
     /// 積む。引数は本文
     let send: (String) async throws -> Void
     /// 積んだあとに呼ぶ。スレッドを取り直して差分を描き直す
@@ -124,10 +127,11 @@ struct ReplySheet: View {
     @State private var errorMessage: String?
 
     init(title: String, location: String, initialText: String?, actionLabel: String = "pending review に積む",
-         send: @escaping (String) async throws -> Void, afterWrite: @escaping () async -> Void) {
+         appendsFooter: Bool = true, send: @escaping (String) async throws -> Void, afterWrite: @escaping () async -> Void) {
         self.title = title
         self.location = location
         self.actionLabel = actionLabel
+        self.appendsFooter = appendsFooter
         self.send = send
         self.afterWrite = afterWrite
         _replyBody = State(initialValue: initialText ?? "")
@@ -152,6 +156,7 @@ struct ReplySheet: View {
                 .font(.body.monospaced())
                 .frame(minHeight: 200)
                 .disabled(isWorking)
+            if appendsFooter { CommentFooterNote() }
             if let errorMessage {
                 Text(errorMessage)
                     .foregroundStyle(.red)
@@ -184,6 +189,21 @@ struct ReplySheet: View {
                 errorMessage = error.localizedDescription
             }
             isWorking = false
+        }
+    }
+}
+
+/// 積むときに末尾に付くフッター (設定が空なら何も出さない)
+private struct CommentFooterNote: View {
+    @AppStorage(CommentFooter.key) private var footer = ""
+
+    var body: some View {
+        let footer = footer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !footer.isEmpty {
+            Text("末尾にフッターを付けます: \(footer)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
         }
     }
 }
