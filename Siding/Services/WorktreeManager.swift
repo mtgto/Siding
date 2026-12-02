@@ -48,6 +48,44 @@ nonisolated struct WorktreeManager: Sendable {
     /// $1: worktree
     static let existsScript = #"if [ -e "$1/.git" ]; then echo exists; else echo missing; fi"#
 
+    /// このリポジトリで worktree がある PR の番号 (小さい順)。fetch はしない
+    func listPullRequestNumbers() async throws -> [Int] {
+        let argv = config.location.shellArgv(script: Self.listScript, arguments: [config.repositoryDirectory], interactive: false)
+        let result = try await runner.run(argv)
+        guard result.status == 0 else {
+            Log.worktree.error("list failed repository=\(config.repository, privacy: .public) location=\(config.name, privacy: .public) error=\(Self.message(result), privacy: .public)")
+            throw WorktreeError.failed(Self.message(result))
+        }
+        guard let numbers = Self.parsePullRequestNumbers(result.stdout) else {
+            throw WorktreeError.failed("worktree の一覧の結果がわかりません: \(result.stdout.prefix(500))")
+        }
+        Log.worktree.info("list repository=\(config.repository, privacy: .public) location=\(config.name, privacy: .public) numbers=\(numbers, privacy: .public)")
+        return numbers
+    }
+
+    /// $1: リポジトリのディレクトリ。worktree がある PR ごとに `pr <番号>` の行を出し、最後に `done` を出す
+    static let listScript = #"""
+    for worktree in "$1"/pr-*/worktree; do
+      [ -e "$worktree/.git" ] || continue
+      pr_dir=${worktree%/worktree}
+      echo "pr ${pr_dir##*/pr-}"
+    done
+    echo done
+    """#
+
+    /// 最後の行が `done` でなければ nil。ログインシェルが起動時に出力したものが前に混じるので、`pr <番号>` の形の行だけを読む
+    static func parsePullRequestNumbers(_ stdout: String) -> [Int]? {
+        let lines = stdout.split(whereSeparator: \.isNewline)
+        guard lines.last == "done" else { return nil }
+        let numbers = lines.compactMap { line -> Int? in
+            guard line.hasPrefix("pr ") else { return nil }
+            let digits = line.dropFirst(3)
+            guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int(digits), number > 0 else { return nil }
+            return number
+        }
+        return Array(Set(numbers)).sorted()
+    }
+
     /// PR の head を fetch し、worktree を作るか head に進める
     /// - Parameter directories: worktree を作るときにチェックアウトするディレクトリ (リポジトリのルートからの相対パス)。空ならすべて。
     ///   作ったあとの更新では使わない (作ったときの範囲のまま進める)

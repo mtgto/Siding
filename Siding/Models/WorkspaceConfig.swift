@@ -91,11 +91,20 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
         )
     }
 
-    /// `<workRoot>/<owner>/<name>/pr-<number>`
+    /// `<workRoot>/<owner>/<name>`。PR ごとのディレクトリがこの下に並ぶ
+    var repositoryDirectory: String {
+        "\(trimmedWorkRoot)/\(repository)"
+    }
+
+    /// `<workRoot>/<owner>/<name>/pr-<number>`。消すときにも使うので、検査済みの ref の owner と name から作る
     func prDirectory(_ ref: PRRef) -> String {
+        "\(trimmedWorkRoot)/\(ref.owner)/\(ref.name)/pr-\(ref.number)"
+    }
+
+    private var trimmedWorkRoot: String {
         var root = workRoot
         while root.count > 1, root.hasSuffix("/") { root.removeLast() }
-        return "\(root)/\(ref.owner)/\(ref.name)/pr-\(ref.number)"
+        return root
     }
 
     func worktreePath(_ ref: PRRef) -> String {

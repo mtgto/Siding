@@ -14,11 +14,16 @@ nonisolated struct PRRef: Hashable, Codable, Sendable {
         self.number = number
     }
 
+    /// `owner/name` と番号から作る。形式が崩れていれば nil
+    init?(repository: String, number: Int) {
+        let parts = repository.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, Self.isValidComponent(parts[0]), Self.isValidComponent(parts[1]) else { return nil }
+        self.init(owner: String(parts[0]), name: String(parts[1]), number: number)
+    }
+
     /// 一覧の PR の `repository` (owner/name) から作る。形式が崩れていれば nil
     init?(pullRequest: PullRequest) {
-        let parts = pullRequest.repository.split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count == 2, Self.isValidComponent(parts[0]), Self.isValidComponent(parts[1]) else { return nil }
-        self.init(owner: String(parts[0]), name: String(parts[1]), number: pullRequest.number)
+        self.init(repository: pullRequest.repository, number: pullRequest.number)
     }
 
     /// 利用者が貼った PR の URL (`https://github.com/<owner>/<name>/pull/<番号>`、後ろに /files などが付いてもよい)
