@@ -24,7 +24,7 @@ nonisolated enum GitHubError: LocalizedError, Sendable {
     }
 }
 
-extension GitHubError {
+nonisolated extension GitHubError {
     /// 2xx 以外の応答をエラーにする
     static func check(_ response: HTTPURLResponse, body: Data) throws {
         switch response.statusCode {
@@ -102,5 +102,45 @@ nonisolated enum GitHubAPI {
             return URL(string: String(sections[0].dropFirst().dropLast()))
         }
         return nil
+    }
+}
+
+// MARK: - GraphQL
+
+nonisolated struct GraphQLRequest<Variables: Encodable & Sendable>: Encodable, Sendable {
+    let query: String
+    let variables: Variables
+}
+
+/// PR 1 つを指す変数
+nonisolated struct PullRequestVariables: Encodable, Sendable {
+    let owner: String
+    let name: String
+    let number: Int
+}
+
+/// PR 1 つを指し、接続を `after` から読む変数
+nonisolated struct PagedPullRequestVariables: Encodable, Sendable {
+    let owner: String
+    let name: String
+    let number: Int
+    let after: String?
+}
+
+private nonisolated struct GraphQLResponse<Payload: Decodable & Sendable>: Decodable, Sendable {
+    struct ErrorItem: Decodable, Sendable { let message: String }
+    let data: Payload?
+    let errors: [ErrorItem]?
+}
+
+nonisolated extension GitHubAPI {
+    /// GraphQL の応答から `data` を取り出す。`errors` があれば GitHubError.graphQL を投げる
+    static func decodeGraphQL<Payload: Decodable & Sendable>(_ type: Payload.Type, from data: Data) throws -> Payload {
+        let response = try decoder().decode(GraphQLResponse<Payload>.self, from: data)
+        if let errors = response.errors, !errors.isEmpty {
+            throw GitHubError.graphQL(messages: errors.map(\.message))
+        }
+        guard let payload = response.data else { throw GitHubError.invalidResponse }
+        return payload
     }
 }

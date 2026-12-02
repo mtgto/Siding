@@ -30,8 +30,8 @@ nonisolated struct ReviewClient: Sendable {
 
     /// 自分が最後に送信したレビューのコミット。レビューがなければ nil
     func lastReviewedCommit(_ ref: PRRef) async throws -> String? {
-        let variables = LastReviewVariables(owner: ref.owner, name: ref.name, number: ref.number)
-        let data = try await graphQL(LastReviewRequest(query: Self.lastReviewDocument, variables: variables), operation: "lastReviewedCommit")
+        let variables = PullRequestVariables(owner: ref.owner, name: ref.name, number: ref.number)
+        let data = try await graphQL(GraphQLRequest(query: Self.lastReviewDocument, variables: variables), operation: "lastReviewedCommit")
         return try Self.parseLastReviewedCommit(data)
     }
 
@@ -50,8 +50,8 @@ nonisolated struct ReviewClient: Sendable {
         var result: [ReviewThread] = []
         var cursor: String?
         repeat {
-            let variables = ReviewThreadsVariables(owner: ref.owner, name: ref.name, number: ref.number, after: cursor)
-            let data = try await graphQL(ReviewThreadsRequest(query: Self.reviewThreadsDocument, variables: variables), operation: "reviewThreads")
+            let variables = PagedPullRequestVariables(owner: ref.owner, name: ref.name, number: ref.number, after: cursor)
+            let data = try await graphQL(GraphQLRequest(query: Self.reviewThreadsDocument, variables: variables), operation: "reviewThreads")
             let page = try Self.parseReviewThreads(data)
             result += page.threads
             cursor = page.endCursor
@@ -64,8 +64,8 @@ nonisolated struct ReviewClient: Sendable {
         var states: [String: FileViewedState] = [:]
         var cursor: String?
         for _ in 1...Self.maxPages {
-            let variables = ViewedStatesVariables(owner: ref.owner, name: ref.name, number: ref.number, after: cursor)
-            let data = try await graphQL(ViewedStatesRequest(query: Self.viewedStatesDocument, variables: variables), operation: "viewedStates")
+            let variables = PagedPullRequestVariables(owner: ref.owner, name: ref.name, number: ref.number, after: cursor)
+            let data = try await graphQL(GraphQLRequest(query: Self.viewedStatesDocument, variables: variables), operation: "viewedStates")
             let page = try Self.parseViewedStates(data)
             pullRequestID = page.viewed.pullRequestID
             states.merge(page.viewed.states) { $1 }
@@ -80,7 +80,7 @@ nonisolated struct ReviewClient: Sendable {
         let operation = viewed ? "markFileAsViewed" : "unmarkFileAsViewed"
         let document = viewed ? Self.markViewedDocument : Self.unmarkViewedDocument
         let variables = SetViewedVariables(pullRequestId: pullRequestID, path: path)
-        let data = try await graphQL(SetViewedRequest(query: document, variables: variables), operation: operation)
+        let data = try await graphQL(GraphQLRequest(query: document, variables: variables), operation: operation)
         try Self.checked("\(operation) path=\(path)") { try Self.parseMutation(data) }
     }
 
@@ -171,11 +171,8 @@ nonisolated struct ReviewClient: Sendable {
 
     /// reviews は古い順。自分のレビューのうち最後のものの commit を返す
     static func parseLastReviewedCommit(_ data: Data) throws -> String? {
-        let response = try GitHubAPI.decoder().decode(LastReviewResponse.self, from: data)
-        if let errors = response.errors, !errors.isEmpty {
-            throw GitHubError.graphQL(messages: errors.map(\.message))
-        }
-        guard let nodes = response.data?.repository?.pullRequest?.reviews.nodes else { throw GitHubError.invalidResponse }
+        let response = try GitHubAPI.decodeGraphQL(LastReviewResponse.self, from: data)
+        guard let nodes = response.repository?.pullRequest?.reviews.nodes else { throw GitHubError.invalidResponse }
         return nodes.last { $0.viewerDidAuthor && $0.commit != nil }?.commit?.oid
     }
 
@@ -201,11 +198,8 @@ nonisolated struct ReviewClient: Sendable {
 
     /// 次のページがなければ `endCursor` は nil
     static func parseReviewThreads(_ data: Data) throws -> (threads: [ReviewThread], endCursor: String?) {
-        let response = try GitHubAPI.decoder().decode(ReviewThreadsResponse.self, from: data)
-        if let errors = response.errors, !errors.isEmpty {
-            throw GitHubError.graphQL(messages: errors.map(\.message))
-        }
-        guard let connection = response.data?.repository?.pullRequest?.reviewThreads else { throw GitHubError.invalidResponse }
+        let response = try GitHubAPI.decodeGraphQL(ReviewThreadsResponse.self, from: data)
+        guard let connection = response.repository?.pullRequest?.reviewThreads else { throw GitHubError.invalidResponse }
         let threads = connection.nodes.map { node in
             ReviewThread(id: node.id, path: node.path, line: node.line, originalLine: node.originalLine,
                          diffSide: DiffSide(rawValue: node.diffSide) ?? .right, isResolved: node.isResolved,
@@ -222,11 +216,8 @@ nonisolated struct ReviewClient: Sendable {
 
     /// 次のページがなければ `endCursor` は nil
     static func parseViewedStates(_ data: Data) throws -> (viewed: ViewedStates, endCursor: String?) {
-        let response = try GitHubAPI.decoder().decode(ViewedStatesResponse.self, from: data)
-        if let errors = response.errors, !errors.isEmpty {
-            throw GitHubError.graphQL(messages: errors.map(\.message))
-        }
-        guard let pullRequest = response.data?.repository?.pullRequest else { throw GitHubError.invalidResponse }
+        let response = try GitHubAPI.decodeGraphQL(ViewedStatesResponse.self, from: data)
+        guard let pullRequest = response.repository?.pullRequest else { throw GitHubError.invalidResponse }
         let files = pullRequest.files
         let states = Dictionary(files.nodes.map { ($0.path, FileViewedState(rawValue: $0.viewerViewedState) ?? .unviewed) }) { $1 }
         return (ViewedStates(pullRequestID: pullRequest.id, states: states),
@@ -372,19 +363,8 @@ private nonisolated struct RawCompareFiles: Decodable, Sendable {
     enum CodingKeys: String, CodingKey { case files }
 }
 
-private nonisolated struct LastReviewVariables: Encodable, Sendable {
-    let owner: String
-    let name: String
-    let number: Int
-}
-
-private nonisolated struct LastReviewRequest: Encodable, Sendable {
-    let query: String
-    let variables: LastReviewVariables
-}
-
 private nonisolated struct LastReviewResponse: Decodable, Sendable {
-    struct DataField: Decodable, Sendable { let repository: Repository? }
+    let repository: Repository?
     struct Repository: Decodable, Sendable { let pullRequest: PullRequestField? }
     struct PullRequestField: Decodable, Sendable { let reviews: Reviews }
     struct Reviews: Decodable, Sendable { let nodes: [Node] }
@@ -393,10 +373,6 @@ private nonisolated struct LastReviewResponse: Decodable, Sendable {
         let viewerDidAuthor: Bool
         let commit: Commit?
     }
-    struct GraphQLErrorItem: Decodable, Sendable { let message: String }
-
-    let data: DataField?
-    let errors: [GraphQLErrorItem]?
 }
 
 private nonisolated struct RawIssueComment: Decodable, Sendable {
@@ -431,20 +407,8 @@ private nonisolated struct RawReview: Decodable, Sendable {
     }
 }
 
-private nonisolated struct ReviewThreadsVariables: Encodable, Sendable {
-    let owner: String
-    let name: String
-    let number: Int
-    let after: String?
-}
-
-private nonisolated struct ReviewThreadsRequest: Encodable, Sendable {
-    let query: String
-    let variables: ReviewThreadsVariables
-}
-
 private nonisolated struct ReviewThreadsResponse: Decodable, Sendable {
-    struct DataField: Decodable, Sendable { let repository: Repository? }
+    let repository: Repository?
     struct Repository: Decodable, Sendable { let pullRequest: PullRequestField? }
     struct PullRequestField: Decodable, Sendable { let reviewThreads: Connection }
     struct Connection: Decodable, Sendable {
@@ -475,26 +439,10 @@ private nonisolated struct ReviewThreadsResponse: Decodable, Sendable {
         let url: URL
         let state: String
     }
-    struct GraphQLErrorItem: Decodable, Sendable { let message: String }
-
-    let data: DataField?
-    let errors: [GraphQLErrorItem]?
-}
-
-private nonisolated struct ViewedStatesVariables: Encodable, Sendable {
-    let owner: String
-    let name: String
-    let number: Int
-    let after: String?
-}
-
-private nonisolated struct ViewedStatesRequest: Encodable, Sendable {
-    let query: String
-    let variables: ViewedStatesVariables
 }
 
 private nonisolated struct ViewedStatesResponse: Decodable, Sendable {
-    struct DataField: Decodable, Sendable { let repository: Repository? }
+    let repository: Repository?
     struct Repository: Decodable, Sendable { let pullRequest: PullRequestField? }
     struct PullRequestField: Decodable, Sendable {
         let id: String
@@ -509,18 +457,9 @@ private nonisolated struct ViewedStatesResponse: Decodable, Sendable {
         let path: String
         let viewerViewedState: String
     }
-    struct GraphQLErrorItem: Decodable, Sendable { let message: String }
-
-    let data: DataField?
-    let errors: [GraphQLErrorItem]?
 }
 
 private nonisolated struct SetViewedVariables: Encodable, Sendable {
     let pullRequestId: String
     let path: String
-}
-
-private nonisolated struct SetViewedRequest: Encodable, Sendable {
-    let query: String
-    let variables: SetViewedVariables
 }
