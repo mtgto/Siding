@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// 設定ウィンドウの「Claude」タブ。リポジトリの置き場所を追加・編集・削除する。
@@ -249,8 +250,10 @@ private struct WorkspaceConfigEditor: View {
                 }
 
                 Section {
-                    TextField("リポジトリのパス", text: $draft.repositoryPath, prompt: Text(draft.kind == .local ? "/Users/you/src/app" : "/app"))
-                    TextField("作業ディレクトリ", text: $draft.workRoot, prompt: Text(draft.kind == .local ? "" : "/data/siding"))
+                    PathField(title: "リポジトリのパス", path: $draft.repositoryPath,
+                              prompt: draft.kind == .local ? "/Users/you/src/app" : "/app", canChoose: draft.kind == .local)
+                    PathField(title: "作業ディレクトリ", path: $draft.workRoot,
+                              prompt: draft.kind == .local ? "" : "/data/siding", canChoose: draft.kind == .local)
                     TextField("初期化コマンド", text: $draft.setupCommand, prompt: Text("省略可 (例: pnpm install)"))
                         .font(.body.monospaced())
                 } footer: {
@@ -310,5 +313,34 @@ private struct WorkspaceConfigEditor: View {
         }
         // 下の説明まで見えるように高さを取る (Kubernetes は欄が多い)
         .frame(width: 560, height: 640)
+    }
+}
+
+/// パスの入力欄。Mac 上のパス (ローカル) なら「選択…」でディレクトリを選べる
+private struct PathField: View {
+    let title: String
+    @Binding var path: String
+    let prompt: String
+    let canChoose: Bool
+
+    var body: some View {
+        HStack {
+            TextField(title, text: $path, prompt: Text(prompt))
+            if canChoose {
+                Button("選択…", action: choose)
+            }
+        }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        let current = (path as NSString).expandingTildeInPath
+        if !current.isEmpty { panel.directoryURL = URL(filePath: current, directoryHint: .isDirectory) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        path = url.path(percentEncoded: false)
     }
 }
