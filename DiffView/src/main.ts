@@ -3,6 +3,7 @@ import { getOrCreateWorkerPoolSingleton } from '@pierre/diffs/worker';
 import HighlightWorker from '@pierre/diffs/worker/worker.js?worker&inline';
 import { buildAnnotations, type Annotation } from './annotations';
 import { renderFindings } from './findings';
+import { inPageTargetIDs } from './links';
 import type { FilePayload, FindingPayload, LineRef, OutgoingMessage, ViewOptions } from './protocol';
 import { isSameFileContent } from './rerender';
 import { renderOutdatedThreads, renderThreads, type ThreadHandlers } from './threads';
@@ -238,11 +239,19 @@ window.siding = {
   },
 };
 
-// リンクは WebView の中では開かず、Swift 側で既定のブラウザに開かせる
+// ページ内リンク (脚注など) はその場でスクロールし、それ以外は WebView の中では開かず、Swift 側で既定のブラウザに開かせる
 document.addEventListener('click', (event) => {
   const anchor = (event.target as Element | null)?.closest('a');
   if (!anchor || !anchor.href) return;
   event.preventDefault();
+  const ids = inPageTargetIDs(anchor.getAttribute('href'));
+  if (ids) {
+    ids
+      .map((id) => document.getElementById(id))
+      .find((element) => element)
+      ?.scrollIntoView();
+    return;
+  }
   post({ type: 'openURL', url: anchor.href });
 });
 

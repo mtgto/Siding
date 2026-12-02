@@ -71,6 +71,11 @@ nonisolated enum ExternalLinkPolicy {
         return !isGitHub(host)
     }
 
+    /// 差分ビューから外部のアプリに渡してよいリンクか。`file:` や独自スキームのリンクは開かない
+    static func isWebOrMail(_ url: URL) -> Bool {
+        ["http", "https", "mailto"].contains(url.scheme?.lowercased())
+    }
+
     /// github.com と githubusercontent.com (添付ファイルなど)、それらのサブドメイン
     static func isGitHub(_ host: String) -> Bool {
         ["github.com", "githubusercontent.com"].contains { host == $0 || host.hasSuffix(".\($0)") }

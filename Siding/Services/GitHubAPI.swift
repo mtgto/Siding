@@ -3,6 +3,8 @@ import Foundation
 nonisolated enum GitHubError: LocalizedError, Sendable {
     case unauthorized
     case http(status: Int)
+    /// 403。rate limit や SAML SSO の未認可など。理由は GitHub が返した message
+    case forbidden(message: String?)
     case graphQL(messages: [String])
     case invalidResponse
 
@@ -12,11 +14,31 @@ nonisolated enum GitHubError: LocalizedError, Sendable {
             "GitHub の認証に失敗しました。設定で PAT (classic, repo / notifications スコープ) を確認してください。"
         case .http(let status):
             "GitHub API がエラーを返しました (HTTP \(status))。"
+        case .forbidden(let message):
+            "GitHub がアクセスを拒否しました (HTTP 403)。" + (message.map { " \($0)" } ?? "")
         case .graphQL(let messages):
             "GitHub GraphQL エラー: \(messages.joined(separator: ", "))"
         case .invalidResponse:
             "GitHub API から不正なレスポンスが返りました。"
         }
+    }
+}
+
+nonisolated extension GitHubError {
+    /// 2xx 以外の応答をエラーにする
+    static func check(_ response: HTTPURLResponse, body: Data) throws {
+        switch response.statusCode {
+        case 200..<300: return
+        case 401: throw GitHubError.unauthorized
+        case 403: throw forbidden(body: body)
+        default: throw GitHubError.http(status: response.statusCode)
+        }
+    }
+
+    /// 403 の応答本文 (`{"message": ...}`) から理由を読む
+    static func forbidden(body: Data) -> GitHubError {
+        struct Body: Decodable { let message: String? }
+        return .forbidden(message: (try? JSONDecoder().decode(Body.self, from: body))?.message)
     }
 }
 
@@ -80,5 +102,45 @@ nonisolated enum GitHubAPI {
             return URL(string: String(sections[0].dropFirst().dropLast()))
         }
         return nil
+    }
+}
+
+// MARK: - GraphQL
+
+nonisolated struct GraphQLRequest<Variables: Encodable & Sendable>: Encodable, Sendable {
+    let query: String
+    let variables: Variables
+}
+
+/// PR 1 つを指す変数
+nonisolated struct PullRequestVariables: Encodable, Sendable {
+    let owner: String
+    let name: String
+    let number: Int
+}
+
+/// PR 1 つを指し、接続を `after` から読む変数
+nonisolated struct PagedPullRequestVariables: Encodable, Sendable {
+    let owner: String
+    let name: String
+    let number: Int
+    let after: String?
+}
+
+private nonisolated struct GraphQLResponse<Payload: Decodable & Sendable>: Decodable, Sendable {
+    struct ErrorItem: Decodable, Sendable { let message: String }
+    let data: Payload?
+    let errors: [ErrorItem]?
+}
+
+nonisolated extension GitHubAPI {
+    /// GraphQL の応答から `data` を取り出す。`errors` があれば GitHubError.graphQL を投げる
+    static func decodeGraphQL<Payload: Decodable & Sendable>(_ type: Payload.Type, from data: Data) throws -> Payload {
+        let response = try decoder().decode(GraphQLResponse<Payload>.self, from: data)
+        if let errors = response.errors, !errors.isEmpty {
+            throw GitHubError.graphQL(messages: errors.map(\.message))
+        }
+        guard let payload = response.data else { throw GitHubError.invalidResponse }
+        return payload
     }
 }

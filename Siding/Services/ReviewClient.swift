@@ -7,8 +7,8 @@ nonisolated struct ReviewClient: Sendable {
 
     /// これより大きいファイルは差分を表示しない
     static let maxContentBytes = 1_048_576
-    /// files API の上限は 3000 件 (100 件 × 30 ページ)
-    static let maxFilePages = 30
+    /// files API の上限は 3000 件 (100 件 × 30 ページ)。会話のコメントやレビューも同じだけ取る
+    static let maxPages = 30
 
     // MARK: - API
 
@@ -17,8 +17,9 @@ nonisolated struct ReviewClient: Sendable {
         return try Self.parseDetail(data)
     }
 
+    /// merge base だけが要るので、コミットの一覧は 1 件に絞って応答を小さくする
     func mergeBase(_ ref: PRRef, base: String, head: String) async throws -> String {
-        let data = try await get("/repos/\(ref.repository)/compare/\(base)...\(head)")
+        let data = try await get("/repos/\(ref.repository)/compare/\(base)...\(head)", query: ["per_page": "1"])
         return try Self.parseMergeBase(data)
     }
 
@@ -29,35 +30,28 @@ nonisolated struct ReviewClient: Sendable {
 
     /// 自分が最後に送信したレビューのコミット。レビューがなければ nil
     func lastReviewedCommit(_ ref: PRRef) async throws -> String? {
-        let variables = LastReviewVariables(owner: ref.owner, name: ref.name, number: ref.number)
-        let data = try await graphQL(LastReviewRequest(query: Self.lastReviewDocument, variables: variables), operation: "lastReviewedCommit")
+        let variables = PullRequestVariables(owner: ref.owner, name: ref.name, number: ref.number)
+        let data = try await graphQL(GraphQLRequest(query: Self.lastReviewDocument, variables: variables), operation: "lastReviewedCommit")
         return try Self.parseLastReviewedCommit(data)
     }
 
     func files(_ ref: PRRef) async throws -> [FileChange] {
-        var result: [FileChange] = []
-        for page in 1...Self.maxFilePages {
-            let data = try await get("/repos/\(ref.repository)/pulls/\(ref.number)/files", query: ["per_page": "100", "page": "\(page)"])
-            let batch = try Self.parseFiles(data)
-            result += batch
-            if batch.count < 100 { break }
-        }
-        return result
+        try await getPages("/repos/\(ref.repository)/pulls/\(ref.number)/files").flatMap { try Self.parseFiles($0) }
     }
 
     func conversation(_ ref: PRRef) async throws -> [ConversationItem] {
-        async let comments = get("/repos/\(ref.repository)/issues/\(ref.number)/comments", query: ["per_page": "100"], accept: "application/vnd.github.full+json")
-        async let reviews = get("/repos/\(ref.repository)/pulls/\(ref.number)/reviews", query: ["per_page": "100"], accept: "application/vnd.github.full+json")
-        return Self.mergeConversation(comments: try Self.parseIssueComments(try await comments),
-                                      reviews: try Self.parseReviews(try await reviews))
+        async let comments = getPages("/repos/\(ref.repository)/issues/\(ref.number)/comments", accept: "application/vnd.github.full+json")
+        async let reviews = getPages("/repos/\(ref.repository)/pulls/\(ref.number)/reviews", accept: "application/vnd.github.full+json")
+        return Self.mergeConversation(comments: try await comments.flatMap { try Self.parseIssueComments($0) },
+                                      reviews: try await reviews.flatMap { try Self.parseReviews($0) })
     }
 
     func reviewThreads(_ ref: PRRef) async throws -> [ReviewThread] {
         var result: [ReviewThread] = []
         var cursor: String?
         repeat {
-            let variables = ReviewThreadsVariables(owner: ref.owner, name: ref.name, number: ref.number, after: cursor)
-            let data = try await graphQL(ReviewThreadsRequest(query: Self.reviewThreadsDocument, variables: variables), operation: "reviewThreads")
+            let variables = PagedPullRequestVariables(owner: ref.owner, name: ref.name, number: ref.number, after: cursor)
+            let data = try await graphQL(GraphQLRequest(query: Self.reviewThreadsDocument, variables: variables), operation: "reviewThreads")
             let page = try Self.parseReviewThreads(data)
             result += page.threads
             cursor = page.endCursor
@@ -69,9 +63,9 @@ nonisolated struct ReviewClient: Sendable {
         var pullRequestID = ""
         var states: [String: FileViewedState] = [:]
         var cursor: String?
-        for _ in 1...Self.maxFilePages {
-            let variables = ViewedStatesVariables(owner: ref.owner, name: ref.name, number: ref.number, after: cursor)
-            let data = try await graphQL(ViewedStatesRequest(query: Self.viewedStatesDocument, variables: variables), operation: "viewedStates")
+        for _ in 1...Self.maxPages {
+            let variables = PagedPullRequestVariables(owner: ref.owner, name: ref.name, number: ref.number, after: cursor)
+            let data = try await graphQL(GraphQLRequest(query: Self.viewedStatesDocument, variables: variables), operation: "viewedStates")
             let page = try Self.parseViewedStates(data)
             pullRequestID = page.viewed.pullRequestID
             states.merge(page.viewed.states) { $1 }
@@ -86,7 +80,7 @@ nonisolated struct ReviewClient: Sendable {
         let operation = viewed ? "markFileAsViewed" : "unmarkFileAsViewed"
         let document = viewed ? Self.markViewedDocument : Self.unmarkViewedDocument
         let variables = SetViewedVariables(pullRequestId: pullRequestID, path: path)
-        let data = try await graphQL(SetViewedRequest(query: document, variables: variables), operation: operation)
+        let data = try await graphQL(GraphQLRequest(query: document, variables: variables), operation: operation)
         try Self.checked("\(operation) path=\(path)") { try Self.parseMutation(data) }
     }
 
@@ -96,9 +90,9 @@ nonisolated struct ReviewClient: Sendable {
         let (data, response) = try await GitHubAPI.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
         Log.network.info("GET contents status=\(http.statusCode, privacy: .public) path=\(path, privacy: .public)")
-        if http.statusCode == 401 { throw GitHubError.unauthorized }
-        if ![200, 403, 404].contains(http.statusCode) { throw GitHubError.http(status: http.statusCode) }
-        return Self.fileContent(data: data, status: http.statusCode)
+        // 403 と 404 は fileContent で内容の状態として読む
+        if ![403, 404].contains(http.statusCode) { try GitHubError.check(http, body: data) }
+        return try Self.fileContent(data: data, status: http.statusCode)
     }
 
     // MARK: - HTTP
@@ -121,11 +115,24 @@ nonisolated struct ReviewClient: Sendable {
         let (data, response) = try await GitHubAPI.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
         Log.network.info("GET \(path, privacy: .public) status=\(http.statusCode, privacy: .public)")
-        switch http.statusCode {
-        case 200: return data
-        case 401: throw GitHubError.unauthorized
-        default: throw GitHubError.http(status: http.statusCode)
+        try GitHubError.check(http, body: data)
+        return data
+    }
+
+    /// 配列を返す API を 100 件ずつたどり、各ページの応答をそのまま返す。100 件に満たないページで止める
+    private func getPages(_ path: String, accept: String? = nil) async throws -> [Data] {
+        var pages: [Data] = []
+        for page in 1...Self.maxPages {
+            let data = try await get(path, query: ["per_page": "100", "page": "\(page)"], accept: accept)
+            pages.append(data)
+            if try Self.isLastPage(data) { break }
         }
+        return pages
+    }
+
+    static func isLastPage(_ data: Data) throws -> Bool {
+        guard let items = try JSONSerialization.jsonObject(with: data) as? [Any] else { throw GitHubError.invalidResponse }
+        return items.count < 100
     }
 
     func graphQL(_ body: some Encodable, operation: String) async throws -> Data {
@@ -135,11 +142,8 @@ nonisolated struct ReviewClient: Sendable {
         let (data, response) = try await GitHubAPI.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
         Log.network.info("POST graphql \(operation, privacy: .public) status=\(http.statusCode, privacy: .public)")
-        switch http.statusCode {
-        case 200: return data
-        case 401: throw GitHubError.unauthorized
-        default: throw GitHubError.http(status: http.statusCode)
-        }
+        try GitHubError.check(http, body: data)
+        return data
     }
 
     // MARK: - Parsing
@@ -167,11 +171,8 @@ nonisolated struct ReviewClient: Sendable {
 
     /// reviews は古い順。自分のレビューのうち最後のものの commit を返す
     static func parseLastReviewedCommit(_ data: Data) throws -> String? {
-        let response = try GitHubAPI.decoder().decode(LastReviewResponse.self, from: data)
-        if let errors = response.errors, !errors.isEmpty {
-            throw GitHubError.graphQL(messages: errors.map(\.message))
-        }
-        guard let nodes = response.data?.repository?.pullRequest?.reviews.nodes else { throw GitHubError.invalidResponse }
+        let response = try GitHubAPI.decodeGraphQL(LastReviewResponse.self, from: data)
+        guard let nodes = response.repository?.pullRequest?.reviews.nodes else { throw GitHubError.invalidResponse }
         return nodes.last { $0.viewerDidAuthor && $0.commit != nil }?.commit?.oid
     }
 
@@ -197,11 +198,8 @@ nonisolated struct ReviewClient: Sendable {
 
     /// 次のページがなければ `endCursor` は nil
     static func parseReviewThreads(_ data: Data) throws -> (threads: [ReviewThread], endCursor: String?) {
-        let response = try GitHubAPI.decoder().decode(ReviewThreadsResponse.self, from: data)
-        if let errors = response.errors, !errors.isEmpty {
-            throw GitHubError.graphQL(messages: errors.map(\.message))
-        }
-        guard let connection = response.data?.repository?.pullRequest?.reviewThreads else { throw GitHubError.invalidResponse }
+        let response = try GitHubAPI.decodeGraphQL(ReviewThreadsResponse.self, from: data)
+        guard let connection = response.repository?.pullRequest?.reviewThreads else { throw GitHubError.invalidResponse }
         let threads = connection.nodes.map { node in
             ReviewThread(id: node.id, path: node.path, line: node.line, originalLine: node.originalLine,
                          diffSide: DiffSide(rawValue: node.diffSide) ?? .right, isResolved: node.isResolved,
@@ -218,29 +216,34 @@ nonisolated struct ReviewClient: Sendable {
 
     /// 次のページがなければ `endCursor` は nil
     static func parseViewedStates(_ data: Data) throws -> (viewed: ViewedStates, endCursor: String?) {
-        let response = try GitHubAPI.decoder().decode(ViewedStatesResponse.self, from: data)
-        if let errors = response.errors, !errors.isEmpty {
-            throw GitHubError.graphQL(messages: errors.map(\.message))
-        }
-        guard let pullRequest = response.data?.repository?.pullRequest else { throw GitHubError.invalidResponse }
+        let response = try GitHubAPI.decodeGraphQL(ViewedStatesResponse.self, from: data)
+        guard let pullRequest = response.repository?.pullRequest else { throw GitHubError.invalidResponse }
         let files = pullRequest.files
         let states = Dictionary(files.nodes.map { ($0.path, FileViewedState(rawValue: $0.viewerViewedState) ?? .unviewed) }) { $1 }
         return (ViewedStates(pullRequestID: pullRequest.id, states: states),
                 files.pageInfo.hasNextPage ? files.pageInfo.endCursor : nil)
     }
 
-    static func fileContent(data: Data, status: Int) -> FileContent {
+    /// 大きすぎる以外の 403 (rate limit、SSO の未認可など) は、理由を見せるためにエラーにする
+    static func fileContent(data: Data, status: Int) throws -> FileContent {
         switch status {
         case 404:
             return .notFound
         case 403:
             // 大きすぎるファイルは 403 と too_large のエラーが返る
-            return String(decoding: data, as: UTF8.self).contains("too_large") ? .tooLarge : .notFound
+            guard String(decoding: data, as: UTF8.self).contains("too_large") else { throw GitHubError.forbidden(body: data) }
+            return .tooLarge
         default:
             if data.count > maxContentBytes { return .tooLarge }
-            guard let text = String(data: data, encoding: .utf8), !text.contains("\0") else { return .binary }
+            guard !data.contains(0), let text = decodeText(data) else { return .binary }
             return .text(text)
         }
+    }
+
+    /// UTF-8 で読めなければ EUC-JP、Shift_JIS の順に試す。どれでも読めなければ nil。
+    /// Shift_JIS は EUC-JP のバイト列も読めてしまうが、逆は読めないので EUC-JP を先に試す
+    static func decodeText(_ data: Data) -> String? {
+        [String.Encoding.utf8, .japaneseEUC, .shiftJIS].lazy.compactMap { String(data: data, encoding: $0) }.first
     }
 
     private static let lastReviewDocument = """
@@ -360,19 +363,8 @@ private nonisolated struct RawCompareFiles: Decodable, Sendable {
     enum CodingKeys: String, CodingKey { case files }
 }
 
-private nonisolated struct LastReviewVariables: Encodable, Sendable {
-    let owner: String
-    let name: String
-    let number: Int
-}
-
-private nonisolated struct LastReviewRequest: Encodable, Sendable {
-    let query: String
-    let variables: LastReviewVariables
-}
-
 private nonisolated struct LastReviewResponse: Decodable, Sendable {
-    struct DataField: Decodable, Sendable { let repository: Repository? }
+    let repository: Repository?
     struct Repository: Decodable, Sendable { let pullRequest: PullRequestField? }
     struct PullRequestField: Decodable, Sendable { let reviews: Reviews }
     struct Reviews: Decodable, Sendable { let nodes: [Node] }
@@ -381,10 +373,6 @@ private nonisolated struct LastReviewResponse: Decodable, Sendable {
         let viewerDidAuthor: Bool
         let commit: Commit?
     }
-    struct GraphQLErrorItem: Decodable, Sendable { let message: String }
-
-    let data: DataField?
-    let errors: [GraphQLErrorItem]?
 }
 
 private nonisolated struct RawIssueComment: Decodable, Sendable {
@@ -419,20 +407,8 @@ private nonisolated struct RawReview: Decodable, Sendable {
     }
 }
 
-private nonisolated struct ReviewThreadsVariables: Encodable, Sendable {
-    let owner: String
-    let name: String
-    let number: Int
-    let after: String?
-}
-
-private nonisolated struct ReviewThreadsRequest: Encodable, Sendable {
-    let query: String
-    let variables: ReviewThreadsVariables
-}
-
 private nonisolated struct ReviewThreadsResponse: Decodable, Sendable {
-    struct DataField: Decodable, Sendable { let repository: Repository? }
+    let repository: Repository?
     struct Repository: Decodable, Sendable { let pullRequest: PullRequestField? }
     struct PullRequestField: Decodable, Sendable { let reviewThreads: Connection }
     struct Connection: Decodable, Sendable {
@@ -463,26 +439,10 @@ private nonisolated struct ReviewThreadsResponse: Decodable, Sendable {
         let url: URL
         let state: String
     }
-    struct GraphQLErrorItem: Decodable, Sendable { let message: String }
-
-    let data: DataField?
-    let errors: [GraphQLErrorItem]?
-}
-
-private nonisolated struct ViewedStatesVariables: Encodable, Sendable {
-    let owner: String
-    let name: String
-    let number: Int
-    let after: String?
-}
-
-private nonisolated struct ViewedStatesRequest: Encodable, Sendable {
-    let query: String
-    let variables: ViewedStatesVariables
 }
 
 private nonisolated struct ViewedStatesResponse: Decodable, Sendable {
-    struct DataField: Decodable, Sendable { let repository: Repository? }
+    let repository: Repository?
     struct Repository: Decodable, Sendable { let pullRequest: PullRequestField? }
     struct PullRequestField: Decodable, Sendable {
         let id: String
@@ -497,18 +457,9 @@ private nonisolated struct ViewedStatesResponse: Decodable, Sendable {
         let path: String
         let viewerViewedState: String
     }
-    struct GraphQLErrorItem: Decodable, Sendable { let message: String }
-
-    let data: DataField?
-    let errors: [GraphQLErrorItem]?
 }
 
 private nonisolated struct SetViewedVariables: Encodable, Sendable {
     let pullRequestId: String
     let path: String
-}
-
-private nonisolated struct SetViewedRequest: Encodable, Sendable {
-    let query: String
-    let variables: SetViewedVariables
 }

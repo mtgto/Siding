@@ -169,12 +169,32 @@ struct ReviewClientDecodingTests {
         #expect(PRRef(pullRequest: pr) == nil)
     }
 
-    @Test func contentDecodesUTF8TextAndDetectsBinary() {
-        #expect(ReviewClient.fileContent(data: Data("puts 1\n".utf8), status: 200) == .text("puts 1\n"))
-        #expect(ReviewClient.fileContent(data: Data([0xFF, 0xFE, 0x00, 0x01]), status: 200) == .binary)
-        #expect(ReviewClient.fileContent(data: Data(), status: 404) == .notFound)
-        #expect(ReviewClient.fileContent(data: Data(#"{"errors":[{"code":"too_large"}]}"#.utf8), status: 403) == .tooLarge)
-        #expect(ReviewClient.fileContent(data: Data(count: 1_048_577), status: 200) == .tooLarge)
+    @Test func pageWithFewerThan100ItemsIsTheLast() throws {
+        let items = { (count: Int) in Data("[\(Array(repeating: "{}", count: count).joined(separator: ","))]".utf8) }
+        #expect(try ReviewClient.isLastPage(items(99)))
+        #expect(try ReviewClient.isLastPage(items(0)))
+        #expect(try !ReviewClient.isLastPage(items(100)))
+        #expect(throws: GitHubError.self) { try ReviewClient.isLastPage(Data(#"{"message":"Not Found"}"#.utf8)) }
+    }
+
+    @Test func contentReportsWhyAccessWasForbidden() {
+        let body = Data(#"{"message":"API rate limit exceeded for user ID 1."}"#.utf8)
+        let error = #expect(throws: GitHubError.self) { try ReviewClient.fileContent(data: body, status: 403) }
+        #expect(error?.localizedDescription == "GitHub がアクセスを拒否しました (HTTP 403)。 API rate limit exceeded for user ID 1.")
+    }
+
+    @Test(arguments: [String.Encoding.shiftJIS, .japaneseEUC])
+    func contentDecodesJapaneseLegacyEncodings(_ encoding: String.Encoding) throws {
+        let text = "# 日本語のコメント\nputs 'こんにちは'\n"
+        #expect(try ReviewClient.fileContent(data: text.data(using: encoding)!, status: 200) == .text(text))
+    }
+
+    @Test func contentDecodesUTF8TextAndDetectsBinary() throws {
+        #expect(try ReviewClient.fileContent(data: Data("puts 1\n".utf8), status: 200) == .text("puts 1\n"))
+        #expect(try ReviewClient.fileContent(data: Data([0xFF, 0xFE, 0x00, 0x01]), status: 200) == .binary)
+        #expect(try ReviewClient.fileContent(data: Data(), status: 404) == .notFound)
+        #expect(try ReviewClient.fileContent(data: Data(#"{"errors":[{"code":"too_large"}]}"#.utf8), status: 403) == .tooLarge)
+        #expect(try ReviewClient.fileContent(data: Data(count: 1_048_577), status: 200) == .tooLarge)
     }
 
     @Test func parsesReviewThreadCommentBodyAuthorshipAndOriginalCommit() throws {

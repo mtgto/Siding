@@ -37,11 +37,7 @@ nonisolated struct GitHubClient: Sendable {
         let (data, response) = try await GitHubAPI.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
         Log.network.info("POST graphql search status=\(http.statusCode, privacy: .public) query=\(query, privacy: .public) rateLimitRemaining=\(http.value(forHTTPHeaderField: "X-RateLimit-Remaining") ?? "-", privacy: .public)")
-        switch http.statusCode {
-        case 200: break
-        case 401: throw GitHubError.unauthorized
-        default: throw GitHubError.http(status: http.statusCode)
-        }
+        try GitHubError.check(http, body: data)
         return (try await Self.decodeSearch(data), RateLimit(response: http))
     }
 
@@ -51,12 +47,8 @@ nonisolated struct GitHubClient: Sendable {
     }
 
     static func parseSearch(_ data: Data) throws -> [PullRequest] {
-        let response = try GitHubAPI.decoder().decode(SearchResponse.self, from: data)
-        if let errors = response.errors, !errors.isEmpty {
-            throw GitHubError.graphQL(messages: errors.map(\.message))
-        }
-        guard let nodes = response.data?.search.nodes else { throw GitHubError.invalidResponse }
-        return nodes.compactMap { node -> PullRequest? in
+        let response = try GitHubAPI.decodeGraphQL(SearchResponse.self, from: data)
+        return response.search.nodes.compactMap { node -> PullRequest? in
             guard let node, let id = node.id, let number = node.number, let title = node.title,
                   let url = node.url, let updatedAt = node.updatedAt,
                   let repository = node.repository?.nameWithOwner,
@@ -72,13 +64,8 @@ nonisolated struct GitHubClient: Sendable {
     }
 }
 
-private nonisolated struct GraphQLRequest: Encodable, Sendable {
-    let query: String
-    let variables: [String: String]
-}
-
 private nonisolated struct SearchResponse: Decodable, Sendable {
-    struct DataField: Decodable, Sendable { let search: Search }
+    let search: Search
     struct Search: Decodable, Sendable { let nodes: [Node?] }
     struct Node: Decodable, Sendable {
         struct Repository: Decodable, Sendable {
@@ -99,8 +86,4 @@ private nonisolated struct SearchResponse: Decodable, Sendable {
         /// 未知の値が増えてもデコードが失敗しないよう文字列で受ける
         let reviewDecision: String?
     }
-    struct GraphQLErrorItem: Decodable, Sendable { let message: String }
-
-    let data: DataField?
-    let errors: [GraphQLErrorItem]?
 }

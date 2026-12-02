@@ -309,12 +309,7 @@ final class FindingList {
             guard let api = makeAPI() else { throw FindingListError.noToken }
             busyIDs.insert(id)
             defer { busyIDs.remove(id) }
-            let state = try await api.pendingReviewState(ref)
-            guard let reviewID = decision.reviewID, state.review?.id == reviewID else {
-                record.decisions[id]?.state = .submitted
-                saveRecord()
-                throw FindingListError.alreadySubmitted
-            }
+            try await ensureStillPending(id, decision: decision, api: api)
             if let commentID = decision.commentID {
                 try await api.deleteComment(id: commentID)
             }
@@ -334,14 +329,7 @@ final class FindingList {
         busyIDs.insert(id)
         defer { busyIDs.remove(id) }
 
-        let state = try await api.pendingReviewState(ref)
-        // 既存の pending review が別のコミットに付いていても止めない (README の TODO)
-        let review: PendingReview
-        if let existing = state.review {
-            review = existing
-        } else {
-            review = try await api.createPendingReview(pullRequestID: state.pullRequestID, commitOID: headSHA)
-        }
+        let review = try await Self.pendingReview(api: api, ref: ref, headSHA: headSHA)
         let comment = NewReviewComment(
             path: finding.path, body: body, line: finding.line, startLine: finding.startLine, side: finding.side)
         let commentID = try await api.addThread(reviewID: review.id, comment: comment)
@@ -465,14 +453,27 @@ final class FindingList {
     /// 積んだコメントの node ID を返す
     @discardableResult
     static func addPendingReply(api: any PendingReviewAPI, ref: PRRef, threadID: String, body: String, headSHA: String) async throws -> String {
-        let state = try await api.pendingReviewState(ref)
-        let review: PendingReview
-        if let existing = state.review {
-            review = existing
-        } else {
-            review = try await api.createPendingReview(pullRequestID: state.pullRequestID, commitOID: headSHA)
-        }
+        let review = try await pendingReview(api: api, ref: ref, headSHA: headSHA)
         return try await api.addReply(reviewID: review.id, threadID: threadID, body: body)
+    }
+
+    /// 既存の pending review を使い、なければ head に作る。
+    /// 既存の pending review が別のコミットに付いていても止めない (README の TODO)
+    private static func pendingReview(api: any PendingReviewAPI, ref: PRRef, headSHA: String) async throws -> PendingReview {
+        let state = try await api.pendingReviewState(ref)
+        if let existing = state.review { return existing }
+        return try await api.createPendingReview(pullRequestID: state.pullRequestID, commitOID: headSHA)
+    }
+
+    /// 積んだコメントがまだ同じ pending review にあるかを確かめる。
+    /// ブラウザなどで送信済みなら、決定を送信済みにして alreadySubmitted を投げる
+    private func ensureStillPending(_ id: String, decision: FindingDecision, api: any PendingReviewAPI) async throws {
+        let state = try await api.pendingReviewState(ref)
+        guard let reviewID = decision.reviewID, state.review?.id == reviewID else {
+            record.decisions[id]?.state = .submitted
+            saveRecord()
+            throw FindingListError.alreadySubmitted
+        }
     }
 
     /// 差分ビューのスレッドが Siding の送った指摘のものなら、その決定 (返信と resolve を指摘として扱う)
@@ -561,12 +562,7 @@ final class FindingList {
         busyIDs.insert(id)
         defer { busyIDs.remove(id) }
 
-        let state = try await api.pendingReviewState(ref)
-        guard let reviewID = decision.reviewID, state.review?.id == reviewID else {
-            record.decisions[id]?.state = .submitted
-            saveRecord()
-            throw FindingListError.alreadySubmitted
-        }
+        try await ensureStillPending(id, decision: decision, api: api)
         try await api.updateComment(id: commentID, body: body)
         record.decisions[id]?.postedBody = body
         saveRecord()

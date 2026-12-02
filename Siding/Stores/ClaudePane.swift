@@ -282,11 +282,6 @@ final class ClaudePane {
     /// まとめて届いた入力を Claude Code は貼り付けとして扱い、同じ書き込みの中の Enter を改行にしてしまう
     static let submitDelay: Duration = .milliseconds(300)
 
-    /// Claude への依頼などをターミナルに送る
-    func send(_ text: String) {
-        terminal?.send(text)
-    }
-
     /// 書き出しだけを入力して (送信はしない)、続きを利用者が打てるようにターミナルにフォーカスを移す
     func draft(_ text: String) {
         guard let terminal else { return }

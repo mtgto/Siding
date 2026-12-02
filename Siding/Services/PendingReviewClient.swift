@@ -38,7 +38,7 @@ nonisolated protocol PendingReviewAPI: Sendable {
 
 nonisolated extension ReviewClient: PendingReviewAPI {
     func pendingReviewState(_ ref: PRRef) async throws -> PendingReviewState {
-        let variables = PendingStateVariables(owner: ref.owner, name: ref.name, number: ref.number)
+        let variables = PullRequestVariables(owner: ref.owner, name: ref.name, number: ref.number)
         let data = try await graphQL(GraphQLRequest(query: Self.pendingStateDocument, variables: variables), operation: "pendingReviewState")
         return try Self.checked("pendingReviewState") { try Self.parsePendingReviewState(data) }
     }
@@ -123,20 +123,20 @@ nonisolated extension ReviewClient: PendingReviewAPI {
     // MARK: - Parsing
 
     static func parsePendingReviewState(_ data: Data) throws -> PendingReviewState {
-        let response = try decodeResponse(PendingStateData.self, data)
+        let response = try GitHubAPI.decodeGraphQL(PendingStateData.self, from: data)
         guard let pullRequest = response.repository?.pullRequest else { throw GitHubError.invalidResponse }
         return PendingReviewState(pullRequestID: pullRequest.id, review: pullRequest.reviews.nodes.first.map(\.review))
     }
 
     /// `addPullRequestReview` の応答
     static func parsePendingReview(_ data: Data) throws -> PendingReview {
-        let response = try decodeResponse(CreateReviewData.self, data)
+        let response = try GitHubAPI.decodeGraphQL(CreateReviewData.self, from: data)
         guard let node = response.addPullRequestReview?.pullRequestReview else { throw GitHubError.invalidResponse }
         return node.review
     }
 
     static func parseAddedCommentID(_ data: Data) throws -> String {
-        let response = try decodeResponse(AddThreadData.self, data)
+        let response = try GitHubAPI.decodeGraphQL(AddThreadData.self, from: data)
         guard let payload = response.addPullRequestReviewThread else { throw GitHubError.invalidResponse }
         // 行が差分にないと、GitHub は errors なしで thread を null にする
         guard let thread = payload.thread else { throw PendingReviewClientError.lineNotInDiff }
@@ -145,23 +145,14 @@ nonisolated extension ReviewClient: PendingReviewAPI {
     }
 
     static func parseAddedReplyID(_ data: Data) throws -> String {
-        let response = try decodeResponse(AddReplyData.self, data)
+        let response = try GitHubAPI.decodeGraphQL(AddReplyData.self, from: data)
         guard let id = response.addPullRequestReviewThreadReply?.comment?.id else { throw GitHubError.invalidResponse }
         return id
     }
 
     /// 応答の中身は使わず、`errors` だけ確かめる
     static func parseMutation(_ data: Data) throws {
-        _ = try decodeResponse(EmptyData.self, data)
-    }
-
-    private static func decodeResponse<T: Decodable & Sendable>(_ type: T.Type, _ data: Data) throws -> T {
-        let response = try GitHubAPI.decoder().decode(MutationResponse<T>.self, from: data)
-        if let errors = response.errors, !errors.isEmpty {
-            throw GitHubError.graphQL(messages: errors.map(\.message))
-        }
-        guard let payload = response.data else { throw GitHubError.invalidResponse }
-        return payload
+        _ = try GitHubAPI.decodeGraphQL(EmptyData.self, from: data)
     }
 
     // MARK: - Documents
@@ -257,17 +248,6 @@ nonisolated struct ThreadVariables: Encodable, Sendable {
     let startSide: String?
 }
 
-private nonisolated struct GraphQLRequest<Variables: Encodable & Sendable>: Encodable, Sendable {
-    let query: String
-    let variables: Variables
-}
-
-private nonisolated struct PendingStateVariables: Encodable, Sendable {
-    let owner: String
-    let name: String
-    let number: Int
-}
-
 private nonisolated struct CreateReviewVariables: Encodable, Sendable {
     let pullRequestId: String
     let commitOID: String?
@@ -297,12 +277,6 @@ private nonisolated struct SubmitReviewVariables: Encodable, Sendable {
 }
 
 // MARK: - Responses
-
-private nonisolated struct MutationResponse<Payload: Decodable & Sendable>: Decodable, Sendable {
-    struct GraphQLErrorItem: Decodable, Sendable { let message: String }
-    let data: Payload?
-    let errors: [GraphQLErrorItem]?
-}
 
 private nonisolated struct EmptyData: Decodable, Sendable {}
 

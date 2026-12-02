@@ -100,12 +100,8 @@ nonisolated struct NotificationsClient: Sendable {
                 pollInterval=\(http.value(forHTTPHeaderField: "X-Poll-Interval") ?? "-", privacy: .public) \
                 rateLimitUsed=\(http.value(forHTTPHeaderField: "X-RateLimit-Used") ?? "-", privacy: .public)/\(http.value(forHTTPHeaderField: "X-RateLimit-Limit") ?? "-", privacy: .public)
                 """)
-            switch http.statusCode {
-            case 200: break
-            case 304 where isFirstPage: return .notModified(pollInterval: pollInterval, rateLimit: rateLimit)
-            case 401: throw GitHubError.unauthorized
-            default: throw GitHubError.http(status: http.statusCode)
-            }
+            if http.statusCode == 304 && isFirstPage { return .notModified(pollInterval: pollInterval, rateLimit: rateLimit) }
+            try GitHubError.check(http, body: data)
             let page = try await Self.decode(data)
             Log.network.info("notifications page: \(page.count, privacy: .public) threads, PR=\(page.count { $0.subject.type == "PullRequest" }, privacy: .public), unread=\(page.count(where: \.unread), privacy: .public)")
             threads += page
@@ -118,14 +114,11 @@ nonisolated struct NotificationsClient: Sendable {
     func markRead(threadID: String) async throws -> RateLimit? {
         let url = GitHubAPI.restBase.appending(path: "notifications/threads/\(threadID)")
         let request = GitHubAPI.request(url: url, token: token, method: "PATCH")
-        let (_, response) = try await GitHubAPI.session.data(for: request)
+        let (data, response) = try await GitHubAPI.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
         Log.network.info("PATCH notifications/threads/\(threadID, privacy: .public) status=\(http.statusCode, privacy: .public)")
-        switch http.statusCode {
-        case 200..<300, 304: return RateLimit(response: http)
-        case 401: throw GitHubError.unauthorized
-        default: throw GitHubError.http(status: http.statusCode)
-        }
+        if http.statusCode != 304 { try GitHubError.check(http, body: data) }
+        return RateLimit(response: http)
     }
 
     @concurrent

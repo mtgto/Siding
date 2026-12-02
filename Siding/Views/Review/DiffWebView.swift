@@ -102,7 +102,7 @@ final class DiffWebController {
             }
         case "openURL":
             if let string = message["url"] as? String, let url = URL(string: string) {
-                NSWorkspace.shared.open(url)
+                openExternally(url)
             }
         case "findingClicked":
             if let id = message["id"] as? String { onFindingClicked(id) }
@@ -140,26 +140,34 @@ extension Log {
     static let review = Logger(subsystem: "net.mtgto.Siding", category: "review")
 }
 
-/// バンドルした差分ビュー (Siding/DiffViewDist の index.html と diffview.js) を `siding-diff://app/<ファイル名>` で配る
-private struct BundleSchemeHandler: URLSchemeHandler {
+/// バンドルした差分ビュー (Siding/DiffViewDist の index.html と diffview.js) を `siding-diff://app/<ファイル名>` で配る。
+/// diffview.js は約 22MB あるので、メインスレッドを止めないよう別のスレッドで読む
+private nonisolated struct BundleSchemeHandler: URLSchemeHandler {
     func reply(for request: URLRequest) -> AsyncThrowingStream<URLSchemeTaskResult, any Error> {
         AsyncThrowingStream { continuation in
-            guard let requestURL = request.url,
-                  let url = Bundle.main.url(forResource: requestURL.lastPathComponent, withExtension: nil),
-                  let data = try? Data(contentsOf: url) else {
-                continuation.finish(throwing: URLError(.fileDoesNotExist))
-                return
-            }
-            let mime = switch url.pathExtension {
-            case "html": "text/html"
-            case "js": "text/javascript"
-            case "css": "text/css"
-            default: "application/octet-stream"
-            }
-            continuation.yield(.response(URLResponse(url: requestURL, mimeType: mime, expectedContentLength: data.count, textEncodingName: "utf-8")))
-            continuation.yield(.data(data))
-            continuation.finish()
+            let task = Task.detached(priority: .userInitiated) { Self.serve(request, to: continuation) }
+            continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    private static func serve(_ request: URLRequest, to continuation: AsyncThrowingStream<URLSchemeTaskResult, any Error>.Continuation) {
+        guard let requestURL = request.url,
+              let url = Bundle.main.url(forResource: requestURL.lastPathComponent, withExtension: nil),
+              let data = try? Data(contentsOf: url) else {
+            Log.web.error("diff view resource not found: \(request.url?.absoluteString ?? "nil", privacy: .public)")
+            continuation.finish(throwing: URLError(.fileDoesNotExist))
+            return
+        }
+        Log.web.debug("serving diff view resource \(url.lastPathComponent, privacy: .public) bytes=\(data.count, privacy: .public)")
+        let mime = switch url.pathExtension {
+        case "html": "text/html"
+        case "js": "text/javascript"
+        case "css": "text/css"
+        default: "application/octet-stream"
+        }
+        continuation.yield(.response(URLResponse(url: requestURL, mimeType: mime, expectedContentLength: data.count, textEncodingName: "utf-8")))
+        continuation.yield(.data(data))
+        continuation.finish()
     }
 }
 
@@ -168,9 +176,19 @@ private struct ExternalLinkDecider: WebPage.NavigationDeciding {
     func decidePolicy(for action: WebPage.NavigationAction, preferences: inout WebPage.NavigationPreferences) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
         if url.scheme == "siding-diff" || url.scheme == "about" || url.scheme == "blob" { return .allow }
-        NSWorkspace.shared.open(url)
+        openExternally(url)
         return .cancel
     }
+}
+
+/// http / https / mailto のリンクだけを既定のアプリで開く
+private func openExternally(_ url: URL) {
+    guard ExternalLinkPolicy.isWebOrMail(url) else {
+        Log.web.notice("ignored a link that is not http, https or mailto: \(url.absoluteString, privacy: .public)")
+        return
+    }
+    Log.web.notice("opening a link in the default app: \(url.absoluteString, privacy: .public)")
+    NSWorkspace.shared.open(url)
 }
 
 /// JS → Swift のメッセージを受け取る

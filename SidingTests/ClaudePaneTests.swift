@@ -306,13 +306,11 @@ struct ClaudePaneTests {
         #expect(h.pane.state == .exited(0))
     }
 
-    @Test func sendAndStopGoToTerminal() async throws {
+    @Test func stopTerminatesTerminal() async throws {
         let h = harness(config: config)
         await h.pane.start()
-        h.pane.send("hello\r")
         h.pane.stop()
         let terminal = try #require(h.terminals.first)
-        #expect(terminal.sent == ["hello\r"])
         #expect(terminal.terminated)
     }
 

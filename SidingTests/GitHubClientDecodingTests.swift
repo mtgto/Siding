@@ -71,4 +71,21 @@ struct RepositoryFilterTests {
         let filter = RepositoryFilter(repos: repos)
         #expect(filter.searchQuery(base: "is:pr") == "is:pr")
     }
+
+    @Test func checkMapsStatusCodesToErrors() throws {
+        func response(_ status: Int) -> HTTPURLResponse {
+            HTTPURLResponse(url: GitHubAPI.restBase, statusCode: status, httpVersion: nil, headerFields: nil)!
+        }
+        try GitHubError.check(response(200), body: Data())
+        try GitHubError.check(response(204), body: Data())
+        #expect {
+            try GitHubError.check(response(401), body: Data())
+        } throws: { if case GitHubError.unauthorized = $0 { true } else { false } }
+        #expect {
+            try GitHubError.check(response(403), body: Data(#"{"message":"Resource protected by organization SAML enforcement."}"#.utf8))
+        } throws: { if case GitHubError.forbidden(message: "Resource protected by organization SAML enforcement.") = $0 { true } else { false } }
+        #expect {
+            try GitHubError.check(response(502), body: Data())
+        } throws: { if case GitHubError.http(status: 502) = $0 { true } else { false } }
+    }
 }
