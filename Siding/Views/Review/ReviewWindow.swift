@@ -432,15 +432,24 @@ struct ReviewWindow: View {
         await session.load()
         // 動いているセッションはそのままにして、次の再接続で新しい head に worktree を進める
         if let detail = session.detail { claude?.update(detail: detail) }
-        quickOpenIndex = FuzzyIndex([QuickOpenView.overviewCandidate] + session.displayedFiles.map(\.path))
+        rebuildQuickOpenIndex(session)
         if session.state == .loaded {
             if let detail = session.detail { RecentPullRequestStore.shared.record(ref, title: detail.title) }
-            threadsFetchedAt = startedAt
-            findingList?.reconcile(threads: session.threads, fetchedAt: startedAt)
+            await applyThreads(fetchedAt: startedAt, in: session)
             logWindowOpenedOnce(session)
-            await show(session.selection, in: session)
-            if let findingList { await updateChangedPaths(findingList, session: session) }
         }
+    }
+
+    /// スレッドを取り直したあと: 決定を合わせ、表示中のファイルを描き直し、送信済みの指摘のコード変更を調べる
+    private func applyThreads(fetchedAt: Date, in session: ReviewSession) async {
+        threadsFetchedAt = fetchedAt
+        findingList?.reconcile(threads: session.threads, fetchedAt: fetchedAt)
+        await show(session.selection, in: session)
+        if let findingList { await updateChangedPaths(findingList, session: session) }
+    }
+
+    private func rebuildQuickOpenIndex(_ session: ReviewSession) {
+        quickOpenIndex = FuzzyIndex([QuickOpenView.overviewCandidate] + session.displayedFiles.map(\.path))
     }
 
     /// 一覧 (自分の PR とレビュー依頼) にあるこの PR の更新時刻
@@ -454,10 +463,7 @@ struct ReviewWindow: View {
     private func checkForUpdates(_ session: ReviewSession) async {
         // 反映された取得の時刻でだけ reconcile する (失敗や追い越された古い応答で、積んだ決定を消さないように)
         guard let fetchedAt = await session.checkForUpdates() else { return }
-        threadsFetchedAt = fetchedAt
-        findingList?.reconcile(threads: session.threads, fetchedAt: fetchedAt)
-        await show(session.selection, in: session)
-        if let findingList { await updateChangedPaths(findingList, session: session) }
+        await applyThreads(fetchedAt: fetchedAt, in: session)
     }
 
     /// 差分ビューから、指摘ではないスレッドへの返信を pending review に積む
@@ -539,7 +545,7 @@ struct ReviewWindow: View {
     private func changeRange(_ range: DiffRange, in session: ReviewSession) async {
         await session.setRange(range)
         if let error = session.rangeError { rangeErrorMessage = error }
-        quickOpenIndex = FuzzyIndex([QuickOpenView.overviewCandidate] + session.displayedFiles.map(\.path))
+        rebuildQuickOpenIndex(session)
         if case .file(let path) = session.selection, !session.displayedFiles.contains(where: { $0.path == path }) {
             // 選択が変われば .task(id: selection) が描き直す
             session.selection = .overview
@@ -595,10 +601,7 @@ struct ReviewWindow: View {
             if rerenderOnFailure { await show(session.selection, in: session) }
             return
         }
-        threadsFetchedAt = fetchedAt
-        findingList?.reconcile(threads: session.threads, fetchedAt: fetchedAt)
-        await show(session.selection, in: session)
-        if let findingList { await updateChangedPaths(findingList, session: session) }
+        await applyThreads(fetchedAt: fetchedAt, in: session)
     }
 
     /// 差分のマーカーにする指摘 (表示中のファイルの未決のものだけ。積んだものは pending のスレッドとして出る)
