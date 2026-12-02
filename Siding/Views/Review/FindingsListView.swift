@@ -83,7 +83,7 @@ struct FindingsListView: View {
 
     /// 選んでいる行だけ、本文などの詳細とボタンを出す
     private func undecidedRow(_ finding: Finding) -> some View {
-        let isStale = isStale(finding)
+        let isStale = actions.isStale(finding)
         let isBusy = list.busyIDs.contains(finding.id)
         let isSelected = selection == finding.id
         let progress = list.fixProgress(of: finding.id)
@@ -213,10 +213,6 @@ struct FindingsListView: View {
             Button("Claude に再確認させる") { actions.perform(.recheck, on: finding) }
                 .disabled(!actions.canAskClaude)
         }
-    }
-
-    private func isStale(_ finding: Finding) -> Bool {
-        actions.isStale(finding)
     }
 
     private func finding(for id: String) -> Finding? {

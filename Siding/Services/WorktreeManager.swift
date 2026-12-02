@@ -26,11 +26,6 @@ nonisolated struct WorktreeManager: Sendable {
     let config: WorkspaceConfig
     let runner: any CommandRunner
 
-    init(config: WorkspaceConfig, runner: any CommandRunner) {
-        self.config = config
-        self.runner = runner
-    }
-
     /// PR の worktree がもうあるか。fetch はしない
     func worktreeExists(_ ref: PRRef) async throws -> Bool {
         let argv = config.location.shellArgv(script: Self.existsScript, arguments: [config.worktreePath(ref)], interactive: false)
@@ -99,8 +94,10 @@ nonisolated struct WorktreeManager: Sendable {
         )
         let result = try await runner.run(argv)
         guard result.status == 0 else {
+            Log.worktree.error("remove failed ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) error=\(Self.message(result), privacy: .public)")
             throw WorktreeError.failed(Self.message(result))
         }
+        Log.worktree.info("removed ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public)")
     }
 
     /// $1: リポジトリ、$2: worktree、$3: PR のディレクトリ
