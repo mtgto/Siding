@@ -142,6 +142,21 @@ nonisolated struct ReviewThread: Identifiable, Sendable, Equatable {
     let comments: [ReviewComment]
 }
 
+/// GitHub の PR のファイルの「Viewed」(`viewerViewedState`)
+nonisolated enum FileViewedState: String, Sendable {
+    case viewed = "VIEWED"
+    case unviewed = "UNVIEWED"
+    /// Viewed にした後にファイルが変更された
+    case dismissed = "DISMISSED"
+}
+
+nonisolated struct ViewedStates: Equatable, Sendable {
+    /// Viewed を付け外しするときに渡す PR の node ID
+    let pullRequestID: String
+    /// キーはファイルのパス
+    let states: [String: FileViewedState]
+}
+
 nonisolated enum FileContent: Sendable, Equatable {
     case text(String)
     case binary

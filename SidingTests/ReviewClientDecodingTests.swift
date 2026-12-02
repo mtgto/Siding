@@ -127,6 +127,33 @@ struct ReviewClientDecodingTests {
         }
     }
 
+    @Test func parsesViewedStatesIncludingDismissed() throws {
+        let json = #"""
+        {"data":{"repository":{"pullRequest":{"id":"PR_1","files":{
+          "pageInfo":{"hasNextPage":true,"endCursor":"Y3Vyc29y"},
+          "nodes":[
+            {"path":"a.rb","viewerViewedState":"VIEWED"},
+            {"path":"b.rb","viewerViewedState":"UNVIEWED"},
+            {"path":"dir/c.rb","viewerViewedState":"DISMISSED"}
+          ]}}}}}
+        """#
+        let page = try ReviewClient.parseViewedStates(Data(json.utf8))
+        #expect(page.viewed == ViewedStates(pullRequestID: "PR_1", states: ["a.rb": .viewed, "b.rb": .unviewed, "dir/c.rb": .dismissed]))
+        #expect(page.endCursor == "Y3Vyc29y")
+    }
+
+    @Test func viewedStatesWithoutNextPageHaveNoCursor() throws {
+        let json = #"""
+        {"data":{"repository":{"pullRequest":{"id":"PR_1","files":{"pageInfo":{"hasNextPage":false,"endCursor":"eA=="},"nodes":[]}}}}}
+        """#
+        #expect(try ReviewClient.parseViewedStates(Data(json.utf8)).endCursor == nil)
+    }
+
+    @Test func viewedStatesThrowGraphQLErrors() {
+        let json = #"{"data":null,"errors":[{"message":"Could not resolve to a PullRequest"}]}"#
+        #expect(throws: GitHubError.self) { try ReviewClient.parseViewedStates(Data(json.utf8)) }
+    }
+
     @Test func prRefFromPullRequestSplitsRepository() {
         let pr = PullRequest(id: "PR_1", number: 7, title: "t", url: URL(string: "https://github.com/o/r/pull/7")!,
                              updatedAt: .now, isDraft: false, repository: "o/r", repositoryID: 1,

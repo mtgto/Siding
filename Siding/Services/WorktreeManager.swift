@@ -54,7 +54,7 @@ nonisolated struct WorktreeManager: Sendable {
     static let existsScript = #"if [ -e "$1/.git" ]; then echo exists; else echo missing; fi"#
 
     /// PR の head を fetch し、worktree を作るか head に進める
-    /// - Parameter directories: worktree を作るときにチェックアウトするディレクトリ (git root からの相対パス)。空ならすべて。
+    /// - Parameter directories: worktree を作るときにチェックアウトするディレクトリ (リポジトリのルートからの相対パス)。空ならすべて。
     ///   作ったあとの更新では使わない (作ったときの範囲のまま進める)
     func prepare(_ ref: PRRef, headSHA: String, directories: [String] = []) async throws -> PrepareResult {
         // `-` で始まる値などが git のオプションとして読まれないよう、commit SHA の形だけを受け付ける

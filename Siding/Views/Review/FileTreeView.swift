@@ -4,6 +4,9 @@ import SwiftUI
 struct FileTreeView: View {
     let tree: [FileTreeNode]
     let commentCounts: [String: Int]
+    let viewedStates: [String: FileViewedState]
+    /// Viewed を付け外しする (パス, Viewed にするか)。付け外しできなければ nil
+    let setViewed: ((String, Bool) -> Void)?
     @Binding var selection: ReviewItem
     /// 閉じたディレクトリの ID。最初はすべて開いておきたいので、開いているものではなく閉じたものを覚える
     @State private var collapsed: Set<String> = []
@@ -37,7 +40,7 @@ struct FileTreeView: View {
             }
             .tag(Self.overviewID)
             ForEach(tree) { node in
-                TreeRow(node: node, commentCounts: commentCounts, collapsed: $collapsed)
+                TreeRow(node: node, commentCounts: commentCounts, viewedStates: viewedStates, setViewed: setViewed, collapsed: $collapsed)
             }
         }
         // Xcode のナビゲータに近い詰まった行にする (システムのサイドバーサイズ「中」だと行が高い)
@@ -50,6 +53,8 @@ struct FileTreeView: View {
 private struct TreeRow: View {
     let node: FileTreeNode
     let commentCounts: [String: Int]
+    let viewedStates: [String: FileViewedState]
+    let setViewed: ((String, Bool) -> Void)?
     @Binding var collapsed: Set<String>
 
     var body: some View {
@@ -60,16 +65,34 @@ private struct TreeRow: View {
                 if expanded { collapsed.remove(node.id) } else { collapsed.insert(node.id) }
             }) {
                 ForEach(children) { child in
-                    TreeRow(node: child, commentCounts: commentCounts, collapsed: $collapsed)
+                    TreeRow(node: child, commentCounts: commentCounts, viewedStates: viewedStates, setViewed: setViewed, collapsed: $collapsed)
                 }
             } label: {
-                Label(node.name, systemImage: "folder")
+                Label {
+                    HStack {
+                        Text(node.name)
+                        Spacer()
+                        if allViewed(node) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .help("すべてのファイルが Viewed です")
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "folder")
+                }
             }
             .tag(node.id)
         } else if let change = node.change {
-            FileRow(name: node.name, change: change, commentCount: commentCounts[change.path] ?? 0)
+            FileRow(name: node.name, change: change, commentCount: commentCounts[change.path] ?? 0,
+                    viewedState: viewedStates[change.path] ?? .unviewed, setViewed: setViewed)
                 .tag(node.id)
         }
+    }
+
+    private func allViewed(_ node: FileTreeNode) -> Bool {
+        if let children = node.children { return children.allSatisfy(allViewed) }
+        return node.change.map { viewedStates[$0.path] == .viewed } ?? false
     }
 }
 
@@ -77,6 +100,9 @@ private struct FileRow: View {
     let name: String
     let change: FileChange
     let commentCount: Int
+    let viewedState: FileViewedState
+    let setViewed: ((String, Bool) -> Void)?
+    @State private var isHovered = false
 
     var body: some View {
         // Label にして、PR概要やディレクトリとアイコンの列をそろえる
@@ -88,6 +114,12 @@ private struct FileRow: View {
                 .accessibilityLabel(statusLabel)
         }
         .help(change.previousPath.map { "\(change.path)\n(元: \($0))" } ?? change.path)
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            if let setViewed {
+                Button(viewedState == .viewed ? "Viewed を外す" : "Viewed にする") { setViewed(change.path, viewedState != .viewed) }
+            }
+        }
     }
 
     private var row: some View {
@@ -95,6 +127,7 @@ private struct FileRow: View {
             Text(name)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .foregroundStyle(viewedState == .viewed ? .secondary : .primary)
             Spacer()
             if commentCount > 0 {
                 Label("\(commentCount)", systemImage: "bubble.left")
@@ -106,6 +139,31 @@ private struct FileRow: View {
             Text(verbatim: "+\(change.additions) −\(change.deletions)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
+            if let setViewed {
+                Button { setViewed(change.path, viewedState != .viewed) } label: { viewedMark }
+                    .buttonStyle(.borderless)
+                    .labelStyle(.iconOnly)
+                    // Viewed でないファイルの丸はホバー中だけ出す。消えている間も幅を取って列をそろえる
+                    .opacity(viewedState == .unviewed && !isHovered ? 0 : 1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var viewedMark: some View {
+        switch viewedState {
+        case .viewed:
+            Label("Viewed を外す", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .help("Viewed を外す")
+        case .dismissed:
+            Label("Viewed にする", systemImage: "checkmark.circle")
+                .foregroundStyle(.orange)
+                .help("Viewed にした後に変更されました (クリックで Viewed にする)")
+        case .unviewed:
+            Label("Viewed にする", systemImage: "circle")
+                .foregroundStyle(.tertiary)
+                .help("Viewed にする")
         }
     }
 

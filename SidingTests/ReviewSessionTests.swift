@@ -24,6 +24,13 @@ private actor FakeDataSource: ReviewDataSource {
     private var fetchWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var detailCalls = 0
     private(set) var threadsCalls = 0
+    var viewedResult: Result<ViewedStates, any Error> = .success(ViewedStates(pullRequestID: "PR_1", states: [:]))
+    /// true の間 viewedStates は呼ばれた時点の値を持ったまま releaseViewed まで待つ
+    private var holdViewed = false
+    private var viewedWaiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var viewedCalls = 0
+    var setViewedError: (any Error)?
+    private(set) var setViewedCalls: [(pullRequestID: String, path: String, viewed: Bool)] = []
 
     init(detail: Result<PRDetail, any Error> = .success(FakeDataSource.sampleDetail)) {
         detailResult = detail
@@ -77,6 +84,24 @@ private actor FakeDataSource: ReviewDataSource {
     func setCompare(_ result: Result<[FileChange], any Error>) { compareResult = result }
     func setLastReviewed(_ result: Result<String?, any Error>) { lastReviewedResult = result }
     func setDetail(_ detail: PRDetail) { detailResult = .success(detail) }
+    func viewedStates(_ ref: PRRef) async throws -> ViewedStates {
+        viewedCalls += 1
+        let result = viewedResult
+        if holdViewed { await withCheckedContinuation { viewedWaiters.append($0) } }
+        return try result.get()
+    }
+    func setViewed(pullRequestID: String, path: String, viewed: Bool) async throws {
+        setViewedCalls.append((pullRequestID, path, viewed))
+        if let setViewedError { throw setViewedError }
+    }
+    func setViewedStates(_ result: Result<ViewedStates, any Error>) { viewedResult = result }
+    func failSetViewed(with error: any Error) { setViewedError = error }
+    func setHoldViewed(_ hold: Bool) { holdViewed = hold }
+    func releaseViewed() {
+        holdViewed = false
+        viewedWaiters.forEach { $0.resume() }
+        viewedWaiters = []
+    }
     func content(_ ref: PRRef, path: String, commit: String) async throws -> FileContent {
         contentCalls.append((path, commit))
         if failingContentPaths.contains(path) { throw GitHubError.http(status: 500) }
@@ -476,6 +501,81 @@ struct ReviewSessionTests {
         #expect(await stale.value == nil)
         #expect(session.remoteHeadSHA == "head2")
         #expect(session.threads.map(\.id) == ["reloaded"])
+    }
+
+    @Test func loadsViewedStates() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb"), change("b.rb")])
+        await source.setViewedStates(.success(ViewedStates(pullRequestID: "PR_1", states: ["a.rb": .viewed, "b.rb": .dismissed])))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(session.viewedStates == ["a.rb": .viewed, "b.rb": .dismissed])
+        #expect(session.canMarkViewed)
+    }
+
+    @Test func viewedStatesFailureDoesNotFailLoadAndDisablesMarking() async throws {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb")])
+        await source.setViewedStates(.failure(GitHubError.http(status: 502)))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(session.state == .loaded)
+        #expect(session.viewedStates.isEmpty)
+        #expect(session.canMarkViewed == false)
+        try await session.setViewed("a.rb", true)
+        #expect(await source.setViewedCalls.isEmpty)
+    }
+
+    @Test func setViewedUpdatesStateAndSendsToGitHub() async throws {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb"), change("b.rb")])
+        await source.setViewedStates(.success(ViewedStates(pullRequestID: "PR_1", states: ["a.rb": .unviewed, "b.rb": .viewed])))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        try await session.setViewed("a.rb", true)
+        try await session.setViewed("b.rb", false)
+        #expect(session.viewedStates == ["a.rb": .viewed, "b.rb": .unviewed])
+        let calls = await source.setViewedCalls
+        #expect(calls.map(\.pullRequestID) == ["PR_1", "PR_1"])
+        #expect(calls.map(\.path) == ["a.rb", "b.rb"])
+        #expect(calls.map(\.viewed) == [true, false])
+    }
+
+    @Test func setViewedFailureRevertsAndThrows() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb")])
+        await source.setViewedStates(.success(ViewedStates(pullRequestID: "PR_1", states: ["a.rb": .dismissed])))
+        await source.failSetViewed(with: GitHubError.graphQL(messages: ["boom"]))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        await #expect(throws: GitHubError.self) { try await session.setViewed("a.rb", true) }
+        #expect(session.viewedStates == ["a.rb": .dismissed])
+    }
+
+    @Test func checkForUpdatesRefreshesViewedStates() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb")])
+        await source.setViewedStates(.success(ViewedStates(pullRequestID: "PR_1", states: ["a.rb": .viewed])))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        await source.setViewedStates(.success(ViewedStates(pullRequestID: "PR_1", states: ["a.rb": .dismissed])))
+        await session.checkForUpdates()
+        #expect(session.viewedStates == ["a.rb": .dismissed])
+    }
+
+    @Test func viewedStatesFetchedBeforeToggleDoNotOverwriteIt() async throws {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb")])
+        await source.setViewedStates(.success(ViewedStates(pullRequestID: "PR_1", states: ["a.rb": .unviewed])))
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        await source.setHoldViewed(true)
+        let check = Task { await session.checkForUpdates() }
+        while await source.viewedCalls < 2 { await Task.yield() }
+        try await session.setViewed("a.rb", true)
+        await source.releaseViewed()
+        _ = await check.value
+        #expect(session.viewedStates == ["a.rb": .viewed])
     }
 
     private func waitForCompareCall(_ source: FakeDataSource, count: Int) async {

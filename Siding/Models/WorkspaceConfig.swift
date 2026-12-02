@@ -35,7 +35,7 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
     struct CheckoutProfile: Codable, Hashable, Sendable, Identifiable {
         var id: UUID
         var name: String
-        /// git root からの相対パス (`apps/web` など)。1 つ以上
+        /// リポジトリのルートからの相対パス (`apps/web` など)。1 つ以上
         var directories: [String]
     }
 

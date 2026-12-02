@@ -286,7 +286,7 @@ private struct WorkspaceConfigEditor: View {
                 } header: {
                     Text("チェックアウトの設定")
                 } footer: {
-                    Text("設定があると、worktree を初めて作るときにどれを使うか (またはすべてチェックアウトするか) を選べます。ディレクトリは git root からの相対パスで、1 行に 1 つ書きます。選んだ設定のディレクトリだけを sparse-checkout (cone) でチェックアウトします。cone モードなので、git root と、選んだディレクトリの親にあたる各ディレクトリの直下のファイルもチェックアウトされます。`a/b/c` のような深いパスも指定できます。sparse-checkout の設定を worktree ごとに持つため、git がリポジトリの .git/config に extensions.worktreeConfig = true を書き込みます (worktree を消しても残ります)。")
+                    Text("設定があると、worktree を初めて作るときにどれを使うか (またはすべてチェックアウトするか) を選べます。ディレクトリは リポジトリのルートからの相対パスで、1 行に 1 つ書きます。選んだ設定のディレクトリだけを sparse-checkout (cone) でチェックアウトします。cone モードなので、リポジトリのルートと、選んだディレクトリの親にあたる各ディレクトリの直下のファイルもチェックアウトされます。`a/b/c` のような深いパスも指定できます。sparse-checkout の設定を worktree ごとに持つため、git がリポジトリの .git/config に extensions.worktreeConfig = true を書き込みます (worktree を消しても残ります)。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -65,6 +65,31 @@ nonisolated struct ReviewClient: Sendable {
         return result
     }
 
+    func viewedStates(_ ref: PRRef) async throws -> ViewedStates {
+        var pullRequestID = ""
+        var states: [String: FileViewedState] = [:]
+        var cursor: String?
+        for _ in 1...Self.maxFilePages {
+            let variables = ViewedStatesVariables(owner: ref.owner, name: ref.name, number: ref.number, after: cursor)
+            let data = try await graphQL(ViewedStatesRequest(query: Self.viewedStatesDocument, variables: variables), operation: "viewedStates")
+            let page = try Self.parseViewedStates(data)
+            pullRequestID = page.viewed.pullRequestID
+            states.merge(page.viewed.states) { $1 }
+            cursor = page.endCursor
+            if cursor == nil { break }
+        }
+        return ViewedStates(pullRequestID: pullRequestID, states: states)
+    }
+
+    /// Viewed の付け外しは pending review と関係なく即時に反映される
+    func setViewed(pullRequestID: String, path: String, viewed: Bool) async throws {
+        let operation = viewed ? "markFileAsViewed" : "unmarkFileAsViewed"
+        let document = viewed ? Self.markViewedDocument : Self.unmarkViewedDocument
+        let variables = SetViewedVariables(pullRequestId: pullRequestID, path: path)
+        let data = try await graphQL(SetViewedRequest(query: document, variables: variables), operation: operation)
+        try Self.checked("\(operation) path=\(path)") { try Self.parseMutation(data) }
+    }
+
     func content(_ ref: PRRef, path: String, commit: String) async throws -> FileContent {
         var request = GitHubAPI.request(url: try url("/repos/\(ref.repository)/contents/\(path)", query: ["ref": commit]), token: token)
         request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
@@ -191,6 +216,19 @@ nonisolated struct ReviewClient: Sendable {
         return (threads, connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : nil)
     }
 
+    /// 次のページがなければ `endCursor` は nil
+    static func parseViewedStates(_ data: Data) throws -> (viewed: ViewedStates, endCursor: String?) {
+        let response = try GitHubAPI.decoder().decode(ViewedStatesResponse.self, from: data)
+        if let errors = response.errors, !errors.isEmpty {
+            throw GitHubError.graphQL(messages: errors.map(\.message))
+        }
+        guard let pullRequest = response.data?.repository?.pullRequest else { throw GitHubError.invalidResponse }
+        let files = pullRequest.files
+        let states = Dictionary(files.nodes.map { ($0.path, FileViewedState(rawValue: $0.viewerViewedState) ?? .unviewed) }) { $1 }
+        return (ViewedStates(pullRequestID: pullRequest.id, states: states),
+                files.pageInfo.hasNextPage ? files.pageInfo.endCursor : nil)
+    }
+
     static func fileContent(data: Data, status: Int) -> FileContent {
         switch status {
         case 404:
@@ -232,6 +270,32 @@ nonisolated struct ReviewClient: Sendable {
           }
         }
       }
+    }
+    """
+
+    private static let viewedStatesDocument = """
+    query($owner: String!, $name: String!, $number: Int!, $after: String) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          id
+          files(first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes { path viewerViewedState }
+          }
+        }
+      }
+    }
+    """
+
+    private static let markViewedDocument = """
+    mutation($pullRequestId: ID!, $path: String!) {
+      markFileAsViewed(input: {pullRequestId: $pullRequestId, path: $path}) { clientMutationId }
+    }
+    """
+
+    private static let unmarkViewedDocument = """
+    mutation($pullRequestId: ID!, $path: String!) {
+      unmarkFileAsViewed(input: {pullRequestId: $pullRequestId, path: $path}) { clientMutationId }
     }
     """
 }
@@ -403,4 +467,48 @@ private nonisolated struct ReviewThreadsResponse: Decodable, Sendable {
 
     let data: DataField?
     let errors: [GraphQLErrorItem]?
+}
+
+private nonisolated struct ViewedStatesVariables: Encodable, Sendable {
+    let owner: String
+    let name: String
+    let number: Int
+    let after: String?
+}
+
+private nonisolated struct ViewedStatesRequest: Encodable, Sendable {
+    let query: String
+    let variables: ViewedStatesVariables
+}
+
+private nonisolated struct ViewedStatesResponse: Decodable, Sendable {
+    struct DataField: Decodable, Sendable { let repository: Repository? }
+    struct Repository: Decodable, Sendable { let pullRequest: PullRequestField? }
+    struct PullRequestField: Decodable, Sendable {
+        let id: String
+        let files: Connection
+    }
+    struct Connection: Decodable, Sendable {
+        struct PageInfo: Decodable, Sendable { let hasNextPage: Bool; let endCursor: String? }
+        let pageInfo: PageInfo
+        let nodes: [Node]
+    }
+    struct Node: Decodable, Sendable {
+        let path: String
+        let viewerViewedState: String
+    }
+    struct GraphQLErrorItem: Decodable, Sendable { let message: String }
+
+    let data: DataField?
+    let errors: [GraphQLErrorItem]?
+}
+
+private nonisolated struct SetViewedVariables: Encodable, Sendable {
+    let pullRequestId: String
+    let path: String
+}
+
+private nonisolated struct SetViewedRequest: Encodable, Sendable {
+    let query: String
+    let variables: SetViewedVariables
 }
