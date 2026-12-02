@@ -15,6 +15,7 @@ struct ReviewWindow: View {
     @State private var chosenLocation: UUID?
     @Environment(\.openURL) private var openURL
     @Environment(PullRequestStore.self) private var store
+    @Environment(ReviewWorktreeStore.self) private var reviewWorktrees
     @Environment(\.openSettings) private var openSettings
     @AppStorage("ReviewShowsClaude") private var showsClaude = true
     @AppStorage(SettingsView.selectedTabKey) private var settingsTab = SettingsView.Tab.general
@@ -72,6 +73,9 @@ struct ReviewWindow: View {
             }
             // ウィンドウを閉じたら claude のプロセスを終了する
             .onDisappear { claude?.stop() }
+            // 開いている間は、レビュー中の一覧から worktree を消せないようにする
+            .onAppear { reviewWorktrees.windowOpened(ref) }
+            .onDisappear { Task { await reviewWorktrees.windowClosed(ref) } }
     }
 
     /// このリポジトリの置き場所 (名前順)
@@ -425,6 +429,7 @@ struct ReviewWindow: View {
         } catch {
             deleteErrorMessage = error.localizedDescription
         }
+        await reviewWorktrees.refresh()
     }
 
     private func load(_ session: ReviewSession) async {

@@ -22,7 +22,7 @@ struct SidebarView: View {
         switch section {
         case .reviewRequested: store.unreadCount(in: store.visibleReviewRequested)
         case .mine: store.unreadCount(in: store.visibleMine)
-        case .archived: 0
+        case .inReview, .archived: 0
         }
     }
 }

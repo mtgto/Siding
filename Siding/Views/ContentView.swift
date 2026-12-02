@@ -3,6 +3,7 @@ import SwiftUI
 enum PRSection: String, CaseIterable, Identifiable, Hashable {
     case reviewRequested
     case mine
+    case inReview
     case archived
 
     var id: Self { self }
@@ -11,6 +12,7 @@ enum PRSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .reviewRequested: "レビュー依頼"
         case .mine: "自分のPR"
+        case .inReview: "レビュー中"
         case .archived: "アーカイブ"
         }
     }
@@ -19,6 +21,7 @@ enum PRSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .reviewRequested: "eye"
         case .mine: "person"
+        case .inReview: "arrow.triangle.branch"
         case .archived: "archivebox"
         }
     }
@@ -26,8 +29,10 @@ enum PRSection: String, CaseIterable, Identifiable, Hashable {
 
 struct ContentView: View {
     @Environment(PullRequestStore.self) private var store
+    @Environment(ReviewWorktreeStore.self) private var reviewWorktrees
     @State private var section: PRSection? = .reviewRequested
     @State private var selection: PullRequest.ID?
+    @State private var worktreeSelection: ReviewWorktreeStore.Entry.ID?
 
     /// PR を選んでから既読にするまでの時間
     private static let markReadDelay: Duration = .seconds(1)
@@ -37,7 +42,7 @@ struct ContentView: View {
         case .reviewRequested: store.visibleReviewRequested
         case .mine: store.visibleMine
         case .archived: store.archivedPullRequests
-        case nil: []
+        case .inReview, nil: []
         }
     }
 
@@ -46,11 +51,22 @@ struct ContentView: View {
         return (store.reviewRequested + store.mine).first { $0.id == selection }
     }
 
+    /// 詳細に表示する PR のページ
+    private var detailURL: URL? {
+        guard section == .inReview else { return selectedPullRequest?.url }
+        guard let ref = reviewWorktrees.entries.first(where: { $0.id == worktreeSelection })?.ref else { return nil }
+        return reviewWorktrees.summaries[ref]?.url ?? URL(string: "https://github.com/\(ref.owner)/\(ref.name)/pull/\(ref.number)")
+    }
+
     var body: some View {
         NavigationSplitView {
             SidebarView(selection: $section)
         } content: {
-            if store.hasToken {
+            // worktree はトークンがなくても調べられる (タイトルと状態だけが出ない)
+            if section == .inReview {
+                ReviewWorktreeListView(selection: $worktreeSelection)
+                    .navigationTitle(PRSection.inReview.title)
+            } else if store.hasToken {
                 PullRequestListView(pullRequests: pullRequests, selection: $selection)
                     .navigationTitle(section?.title ?? "Siding")
             } else {
@@ -63,8 +79,8 @@ struct ContentView: View {
                 }
             }
         } detail: {
-            if let pr = selectedPullRequest {
-                PRWebView(url: pr.url)
+            if let url = detailURL {
+                PRWebView(url: url)
             } else {
                 ContentUnavailableView("PR を選択してください", systemImage: "arrow.triangle.pull")
             }
