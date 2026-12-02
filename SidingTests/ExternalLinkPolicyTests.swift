@@ -30,4 +30,14 @@ struct ExternalLinkPolicyTests {
     func keepsNavigationsOtherThanLinkClicks(_ type: WKNavigationType) {
         #expect(!ExternalLinkPolicy.opensInBrowser(URL(string: "https://sso.example.com/login")!, navigationType: type))
     }
+
+    @Test(arguments: ["https://example.com/", "http://example.com/", "mailto:someone@example.com", "HTTPS://example.com/"])
+    func treatsWebAndMailLinksAsOpenable(_ text: String) {
+        #expect(ExternalLinkPolicy.isWebOrMail(URL(string: text)!))
+    }
+
+    @Test(arguments: ["siding-diff://app/index.html#fn1", "file:///etc/passwd", "x-apple-helpviewer://a", "javascript:alert(1)"])
+    func treatsOtherSchemesAsNotOpenable(_ text: String) {
+        #expect(!ExternalLinkPolicy.isWebOrMail(URL(string: text)!))
+    }
 }

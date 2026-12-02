@@ -61,9 +61,7 @@ defaults write net.mtgto.Siding NotificationsSinceDays -int 14
 ### レビューウィンドウ
 
 - PR概要を右サイドバーや別ウィンドウにも表示できるようにする
-- GitHub の PR と同じく「このファイルは見終えた」チェックを付けられるようにする (GitHub の viewed 状態と同期するかは要検討)
 - ファイルメニューに「最近開いた PR」のサブメニューを置く。macOS 標準の最近使った書類 (`NSDocumentController`) はファイルの URL 前提なので使わず、開いた PR を UserDefaults に最近の 10 件ほど覚えて自前で作る
-- PR概要の脚注 (`#fn1` などのページ内リンク) が効かない。http / https / mailto 以外のリンクは外部で開かないようにする
 - too_large 以外の 403 (rate limit、SSO 未認可) でファイル内容を取れないとき、理由が分からない
 - 会話とスレッド内のコメントが 100 件を超えると、それ以降が表示されない (ページングしていない)
 - merge base を求める compare API が重い・失敗すると、ウィンドウ全体が読み込めない (`per_page=1` を付ける、失敗したら base の SHA で代用する)

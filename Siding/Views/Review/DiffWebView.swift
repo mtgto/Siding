@@ -102,7 +102,7 @@ final class DiffWebController {
             }
         case "openURL":
             if let string = message["url"] as? String, let url = URL(string: string) {
-                NSWorkspace.shared.open(url)
+                openExternally(url)
             }
         case "findingClicked":
             if let id = message["id"] as? String { onFindingClicked(id) }
@@ -168,9 +168,19 @@ private struct ExternalLinkDecider: WebPage.NavigationDeciding {
     func decidePolicy(for action: WebPage.NavigationAction, preferences: inout WebPage.NavigationPreferences) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
         if url.scheme == "siding-diff" || url.scheme == "about" || url.scheme == "blob" { return .allow }
-        NSWorkspace.shared.open(url)
+        openExternally(url)
         return .cancel
     }
+}
+
+/// http / https / mailto のリンクだけを既定のアプリで開く
+private func openExternally(_ url: URL) {
+    guard ExternalLinkPolicy.isWebOrMail(url) else {
+        Log.web.notice("ignored a link that is not http, https or mailto: \(url.absoluteString, privacy: .public)")
+        return
+    }
+    Log.web.notice("opening a link in the default app: \(url.absoluteString, privacy: .public)")
+    NSWorkspace.shared.open(url)
 }
 
 /// JS → Swift のメッセージを受け取る
