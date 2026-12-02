@@ -62,7 +62,6 @@ defaults write net.mtgto.Siding NotificationsSinceDays -int 14
 
 - PR概要を右サイドバーや別ウィンドウにも表示できるようにする
 - ファイルメニューに「最近開いた PR」のサブメニューを置く。macOS 標準の最近使った書類 (`NSDocumentController`) はファイルの URL 前提なので使わず、開いた PR を UserDefaults に最近の 10 件ほど覚えて自前で作る
-- too_large 以外の 403 (rate limit、SSO 未認可) でファイル内容を取れないとき、理由が分からない
 - 会話とスレッド内のコメントが 100 件を超えると、それ以降が表示されない (ページングしていない)
 - UTF-8 以外のテキスト (Shift_JIS など) をバイナリファイルとして扱っている
 - リネーム元のパスがツールチップでしか見えない

@@ -99,7 +99,7 @@ nonisolated struct ReviewClient: Sendable {
         Log.network.info("GET contents status=\(http.statusCode, privacy: .public) path=\(path, privacy: .public)")
         if http.statusCode == 401 { throw GitHubError.unauthorized }
         if ![200, 403, 404].contains(http.statusCode) { throw GitHubError.http(status: http.statusCode) }
-        return Self.fileContent(data: data, status: http.statusCode)
+        return try Self.fileContent(data: data, status: http.statusCode)
     }
 
     // MARK: - HTTP
@@ -125,6 +125,7 @@ nonisolated struct ReviewClient: Sendable {
         switch http.statusCode {
         case 200: return data
         case 401: throw GitHubError.unauthorized
+        case 403: throw GitHubError.forbidden(body: data)
         default: throw GitHubError.http(status: http.statusCode)
         }
     }
@@ -230,13 +231,15 @@ nonisolated struct ReviewClient: Sendable {
                 files.pageInfo.hasNextPage ? files.pageInfo.endCursor : nil)
     }
 
-    static func fileContent(data: Data, status: Int) -> FileContent {
+    /// 大きすぎる以外の 403 (rate limit、SSO の未認可など) は、理由を見せるためにエラーにする
+    static func fileContent(data: Data, status: Int) throws -> FileContent {
         switch status {
         case 404:
             return .notFound
         case 403:
             // 大きすぎるファイルは 403 と too_large のエラーが返る
-            return String(decoding: data, as: UTF8.self).contains("too_large") ? .tooLarge : .notFound
+            guard String(decoding: data, as: UTF8.self).contains("too_large") else { throw GitHubError.forbidden(body: data) }
+            return .tooLarge
         default:
             if data.count > maxContentBytes { return .tooLarge }
             guard let text = String(data: data, encoding: .utf8), !text.contains("\0") else { return .binary }

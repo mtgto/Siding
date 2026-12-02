@@ -3,6 +3,8 @@ import Foundation
 nonisolated enum GitHubError: LocalizedError, Sendable {
     case unauthorized
     case http(status: Int)
+    /// 403。rate limit や SAML SSO の未認可など。理由は GitHub が返した message
+    case forbidden(message: String?)
     case graphQL(messages: [String])
     case invalidResponse
 
@@ -12,6 +14,8 @@ nonisolated enum GitHubError: LocalizedError, Sendable {
             "GitHub の認証に失敗しました。設定で PAT (classic, repo / notifications スコープ) を確認してください。"
         case .http(let status):
             "GitHub API がエラーを返しました (HTTP \(status))。"
+        case .forbidden(let message):
+            "GitHub がアクセスを拒否しました (HTTP 403)。" + (message.map { " \($0)" } ?? "")
         case .graphQL(let messages):
             "GitHub GraphQL エラー: \(messages.joined(separator: ", "))"
         case .invalidResponse:
@@ -22,6 +26,14 @@ nonisolated enum GitHubError: LocalizedError, Sendable {
 
 /// レスポンスヘッダ X-RateLimit-* から読む rate limit の状態。
 /// REST (core) と GraphQL は上限が別々。
+extension GitHubError {
+    /// 403 の応答本文 (`{"message": ...}`) から理由を読む
+    static func forbidden(body: Data) -> GitHubError {
+        struct Body: Decodable { let message: String? }
+        return .forbidden(message: (try? JSONDecoder().decode(Body.self, from: body))?.message)
+    }
+}
+
 nonisolated struct RateLimit: Equatable, Sendable {
     let limit: Int
     let remaining: Int
