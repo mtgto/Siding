@@ -73,7 +73,7 @@ final class ClaudePane {
     init(
         ref: PRRef, detail: PRDetail, config: WorkspaceConfig?,
         runner: any CommandRunner = ProcessRunner(),
-        sessions: ClaudeSessionStore = .shared,
+        sessions: ClaudeSessionStore,
         environment: [String: String]? = nil,
         now: @escaping () -> Date = Date.init,
         sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },

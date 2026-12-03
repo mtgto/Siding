@@ -88,7 +88,7 @@ final class FindingList {
     init(
         ref: PRRef, location: UUID, source: any FindingsSource, makeAPI: @escaping () -> (any PendingReviewAPI)?,
         recordURL: URL, log: ReviewLog, now: @escaping () -> Date = Date.init,
-        footer: @escaping () -> String = { CommentFooter.saved }
+        footer: @escaping () -> String
     ) {
         self.ref = ref
         self.location = location

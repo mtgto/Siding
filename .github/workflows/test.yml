@@ -9,6 +9,7 @@ on:
       - 'Siding/**'
       - 'SidingTests/**'
       - 'Siding.xcodeproj/**'
+      - 'scripts/check-real-storage.sh'
       - '.github/workflows/test.yml'
   pull_request:
     branches: [main]
@@ -16,6 +17,7 @@ on:
       - 'Siding/**'
       - 'SidingTests/**'
       - 'Siding.xcodeproj/**'
+      - 'scripts/check-real-storage.sh'
       - '.github/workflows/test.yml'
 
 permissions:
@@ -38,6 +40,8 @@ jobs:
     - uses: actions/checkout@v7.0.1
       with:
         persist-credentials: false
+    - name: Check real storage access
+      run: scripts/check-real-storage.sh
     - name: test
       run: |
         xcodebuild -project Siding.xcodeproj -scheme Siding -destination 'platform=macOS' DEVELOPMENT_TEAM= -skipPackagePluginValidation -resultBundlePath test.xcresult test | xcbeautify

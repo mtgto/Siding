@@ -3,7 +3,7 @@ import SwiftUI
 /// 設定ウィンドウの「Claude」タブ。リポジトリの置き場所を追加・編集・削除する。
 /// 同じリポジトリに複数の置き場所 (ローカルと Pod など) を持てる
 struct WorkspaceSettingsView: View {
-    @State private var store = WorkspaceConfigStore.shared
+    @State private var store = LiveStorage.workspaceConfigs
     @State private var selection: UUID?
     @State private var editing: WorkspaceConfigDraft?
 
@@ -106,7 +106,7 @@ struct WorkspaceConfigDraft: Identifiable {
     var engine = WorkspaceConfig.ContainerEngine.docker
     var containerName = ""
     var repositoryPath = ""
-    var workRoot = WorkspaceConfig.defaultLocalWorkRoot
+    var workRoot = LiveStorage.localWorkRoot
     var setupCommand = ""
     var checkoutProfiles: [CheckoutProfileDraft] = []
 
@@ -226,8 +226,8 @@ private struct WorkspaceConfigEditor: View {
                 .pickerStyle(.segmented)
                 .onChange(of: draft.kind) { old, new in
                     // ローカルの既定値はリモートでは意味がないので空にする (リモートでは必須)
-                    if old == .local, draft.workRoot == WorkspaceConfig.defaultLocalWorkRoot { draft.workRoot = "" }
-                    if new == .local, draft.workRoot.isEmpty { draft.workRoot = WorkspaceConfig.defaultLocalWorkRoot }
+                    if old == .local, draft.workRoot == LiveStorage.localWorkRoot { draft.workRoot = "" }
+                    if new == .local, draft.workRoot.isEmpty { draft.workRoot = LiveStorage.localWorkRoot }
                 }
 
                 switch draft.kind {

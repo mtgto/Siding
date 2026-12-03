@@ -112,11 +112,6 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
     func findingsPath(_ ref: PRRef) -> String {
         sidingDirectory(ref) + "/findings.json"
     }
-
-    /// ローカルのときの作業ディレクトリの既定値
-    static var defaultLocalWorkRoot: String {
-        URL.applicationSupportDirectory.appending(path: "Siding/worktrees").path(percentEncoded: false)
-    }
 }
 
 nonisolated extension WorkspaceConfig.Location {

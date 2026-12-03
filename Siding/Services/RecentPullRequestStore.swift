@@ -10,7 +10,6 @@ nonisolated struct RecentPullRequest: Codable, Equatable, Sendable {
 /// ファイルメニューの「最近開いた PR」。UserDefaults の `RecentPullRequests` に新しい順の JSON で保存する
 @Observable
 final class RecentPullRequestStore {
-    static let shared = RecentPullRequestStore(defaults: .standard)
     static let limit = 10
 
     private static let key = "RecentPullRequests"

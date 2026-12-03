@@ -9,10 +9,10 @@ nonisolated enum SandboxMigration {
     /// AppKit や WebKit が書く値 (ウィンドウの位置など) は持ってこない
     private static let ignoredPrefixes = ["NS", "Apple", "com.apple.", "WebKit"]
 
-    static func migrateIfNeeded() {
+    static func migrateIfNeeded(defaults: UserDefaults, appSupport: URL) {
         guard let bundleIdentifier = Bundle.main.bundleIdentifier else { return }
         let container = URL.homeDirectory.appending(path: "Library/Containers/\(bundleIdentifier)/Data")
-        migrate(container: container, defaults: .standard, appSupport: .applicationSupportDirectory, bundleIdentifier: bundleIdentifier)
+        migrate(container: container, defaults: defaults, appSupport: appSupport, bundleIdentifier: bundleIdentifier)
     }
 
     /// - Parameters:

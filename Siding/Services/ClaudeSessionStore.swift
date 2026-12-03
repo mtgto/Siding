@@ -15,8 +15,6 @@ nonisolated struct ClaudeSessionRecord: Codable, Equatable, Sendable {
 
 @Observable
 final class ClaudeSessionStore {
-    static let shared = ClaudeSessionStore(defaults: .standard)
-
     private static let key = "ClaudeSessions"
     private static let locationsKey = "ClaudeLocations"
 

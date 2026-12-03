@@ -1,17 +1,39 @@
 import SwiftUI
 
+/// テストのホストとして起動されたときは、SidingApp の代わりに何もしないアプリを動かす。
+/// SidingApp は起動するだけで本物の UserDefaults・Keychain・Application Support を読み書きし、GitHub に問い合わせる
 @main
+enum SidingMain {
+    static func main() {
+        // Xcode がテストバンドルを注入するときに渡す (XCTestConfigurationFilePath は空文字列で渡ってくる)
+        if ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil {
+            TestHostApp.main()
+        } else {
+            SidingApp.main()
+        }
+    }
+}
+
+private struct TestHostApp: App {
+    var body: some Scene {
+        Settings { EmptyView() }
+    }
+}
+
 struct SidingApp: App {
+    static let mainWindowID = "main"
+
     @State private var store: PullRequestStore
 
     init() {
         // PullRequestStore がアーカイブや設定を読む前に、サンドボックスだったころのデータを持ってくる
-        SandboxMigration.migrateIfNeeded()
-        _store = State(initialValue: PullRequestStore())
+        SandboxMigration.migrateIfNeeded(defaults: .standard, appSupport: .applicationSupportDirectory)
+        _store = State(initialValue: PullRequestStore(
+            defaults: .standard, archiveURL: LiveStorage.archiveURL, tokenStorage: LiveStorage.token))
     }
 
     var body: some Scene {
-        Window("Siding", id: "main") {
+        Window("Siding", id: Self.mainWindowID) {
             ContentView()
                 .environment(store)
                 .task { store.start() }
