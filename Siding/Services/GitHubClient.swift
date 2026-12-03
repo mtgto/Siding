@@ -63,7 +63,7 @@ nonisolated struct GitHubClient: Sendable {
         .sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    /// PR のタイトルと状態を 1 回の GraphQL でまとめて取得する。見つからない PR (消された、見る権限がない) は結果に含めない
+    /// PR のタイトル・状態・更新時刻を 1 回の GraphQL でまとめて取得する。見つからない PR (消された、見る権限がない) は結果に含めない
     func pullRequestSummaries(_ refs: [PRRef]) async throws -> [PRRef: PRSummary] {
         var seen = Set<PRRef>()
         let refs = refs.filter { seen.insert($0).inserted }
@@ -83,7 +83,7 @@ nonisolated struct GitHubClient: Sendable {
     static func summariesBody(_ refs: [PRRef]) throws -> Data {
         let indices = refs.indices
         let parameters = indices.map { "$o\($0): String!, $n\($0): String!, $p\($0): Int!" }.joined(separator: ", ")
-        let fields = indices.map { "  p\($0): repository(owner: $o\($0), name: $n\($0)) { pullRequest(number: $p\($0)) { title state url } }" }
+        let fields = indices.map { "  p\($0): repository(owner: $o\($0), name: $n\($0)) { pullRequest(number: $p\($0)) { title state url updatedAt } }" }
         var variables: [String: SummaryVariable] = [:]
         for (index, ref) in zip(indices, refs) {
             variables["o\(index)"] = .string(ref.owner)
@@ -107,7 +107,7 @@ nonisolated struct GitHubClient: Sendable {
             case "MERGED": state = .merged
             default: continue
             }
-            summaries[ref] = PRSummary(title: node.title, state: state, url: node.url)
+            summaries[ref] = PRSummary(title: node.title, state: state, url: node.url, updatedAt: node.updatedAt)
         }
         return summaries
     }
@@ -132,6 +132,7 @@ private nonisolated struct SummaryRepository: Decodable, Sendable {
         /// OPEN / CLOSED / MERGED
         let state: String
         let url: URL
+        let updatedAt: Date
     }
     /// 番号の PR がリポジトリになければ null
     let pullRequest: PullRequest?

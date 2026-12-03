@@ -36,8 +36,8 @@ struct GitHubClientDecodingTests {
         let body = try JSONSerialization.jsonObject(with: GitHubClient.summariesBody(refs)) as? [String: Any]
         let query = try #require(body?["query"] as? String)
         let variables = try #require(body?["variables"] as? [String: Any])
-        #expect(query.contains("p0: repository(owner: $o0, name: $n0) { pullRequest(number: $p0) { title state url } }"))
-        #expect(query.contains("p1: repository(owner: $o1, name: $n1) { pullRequest(number: $p1) { title state url } }"))
+        #expect(query.contains("p0: repository(owner: $o0, name: $n0) { pullRequest(number: $p0) { title state url updatedAt } }"))
+        #expect(query.contains("p1: repository(owner: $o1, name: $n1) { pullRequest(number: $p1) { title state url updatedAt } }"))
         #expect(!query.contains("{ x }"))
         #expect(variables["o0"] as? String == #"o") { x }"#)
         #expect(variables["n0"] as? String == "app")
@@ -52,18 +52,19 @@ struct GitHubClientDecodingTests {
         // 見つからない PR は null になり、errors も返る
         let json = """
         {"data":{
-          "p0":{"pullRequest":{"title":"Open one","state":"OPEN","url":"https://github.com/o/r/pull/1"}},
-          "p1":{"pullRequest":{"title":"Merged one","state":"MERGED","url":"https://github.com/o/r/pull/2"}},
+          "p0":{"pullRequest":{"title":"Open one","state":"OPEN","url":"https://github.com/o/r/pull/1","updatedAt":"2026-11-01T00:00:00Z"}},
+          "p1":{"pullRequest":{"title":"Merged one","state":"MERGED","url":"https://github.com/o/r/pull/2","updatedAt":"2026-11-02T00:00:00Z"}},
           "p2":{"pullRequest":null},
           "p3":null,
-          "p4":{"pullRequest":{"title":"Closed one","state":"CLOSED","url":"https://github.com/o/r/pull/5"}}
+          "p4":{"pullRequest":{"title":"Closed one","state":"CLOSED","url":"https://github.com/o/r/pull/5","updatedAt":"2026-11-05T00:00:00Z"}}
         },"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a PullRequest with the number of 3."}]}
         """
+        let date = { ISO8601DateFormatter().date(from: $0)! }
         let summaries = try GitHubClient.parseSummaries(Data(json.utf8), refs: refs)
         #expect(summaries == [
-            refs[0]: PRSummary(title: "Open one", state: .open, url: URL(string: "https://github.com/o/r/pull/1")!),
-            refs[1]: PRSummary(title: "Merged one", state: .merged, url: URL(string: "https://github.com/o/r/pull/2")!),
-            refs[4]: PRSummary(title: "Closed one", state: .closed, url: URL(string: "https://github.com/o/r/pull/5")!),
+            refs[0]: PRSummary(title: "Open one", state: .open, url: URL(string: "https://github.com/o/r/pull/1")!, updatedAt: date("2026-11-01T00:00:00Z")),
+            refs[1]: PRSummary(title: "Merged one", state: .merged, url: URL(string: "https://github.com/o/r/pull/2")!, updatedAt: date("2026-11-02T00:00:00Z")),
+            refs[4]: PRSummary(title: "Closed one", state: .closed, url: URL(string: "https://github.com/o/r/pull/5")!, updatedAt: date("2026-11-05T00:00:00Z")),
         ])
     }
 

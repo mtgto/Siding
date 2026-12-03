@@ -17,9 +17,22 @@ struct ReviewWorktreeListView: View {
         (store.summaries[entry.ref]?.state ?? .open) == .open
     }
 
+    /// 更新が古い順。更新時刻がまだわからない PR は後ろに、取得前の並び (store の順) のまま置く
+    private var sortedEntries: [Entry] {
+        store.entries.enumerated().sorted { a, b in
+            switch (store.summaries[a.element.ref]?.updatedAt, store.summaries[b.element.ref]?.updatedAt) {
+            case let (x?, y?) where x != y: x < y
+            case (_?, nil): true
+            case (nil, _?): false
+            default: a.offset < b.offset
+            }
+        }.map(\.element)
+    }
+
     var body: some View {
-        let open = store.entries.filter(isOpen)
-        let finished = store.entries.filter { !isOpen($0) }
+        let entries = sortedEntries
+        let open = entries.filter(isOpen)
+        let finished = entries.filter { !isOpen($0) }
         List(selection: $selection) {
             if !open.isEmpty {
                 Section("オープン") { ForEach(open, content: row) }
