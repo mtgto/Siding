@@ -24,6 +24,14 @@ final class PullRequestStore {
             updateDockBadge()
         }
     }
+    /// レビュー依頼の Draft を一覧に出すか。UserDefaults に保存する
+    var showsDraftReviewRequests: Bool {
+        didSet {
+            defaults.set(showsDraftReviewRequests, forKey: Self.showsDraftReviewRequestsKey)
+            Log.store.info("showsDraftReviewRequests=\(self.showsDraftReviewRequests, privacy: .public)")
+            updateDockBadge()
+        }
+    }
     private(set) var isLoading = false
     private(set) var lastError: String?
     private(set) var lastUpdated: Date?
@@ -36,6 +44,7 @@ final class PullRequestStore {
     /// search の保険としての再取得間隔
     static let searchRefreshInterval: Duration = .seconds(15 * 60)
     static let defaultPollInterval = 60
+    static let showsDraftReviewRequestsKey = "ShowsDraftReviewRequests"
 
     private let defaults: UserDefaults
     private let archiveURL: URL
@@ -54,14 +63,17 @@ final class PullRequestStore {
         self.tokenStorage = tokenStorage
         archived = ArchiveStore.load(from: archiveURL)
         filter = RepositoryFilter(defaults: defaults)
+        showsDraftReviewRequests = defaults.bool(forKey: Self.showsDraftReviewRequestsKey)
         token = tokenStorage.load()
         hasToken = token != nil
     }
 
     /// アーカイブしたものを除いた自分の PR
     var visibleMine: [PullRequest] { mine.filter { !archived.contains($0.key) } }
-    /// アーカイブしたものを除いたレビュー依頼の PR
-    var visibleReviewRequested: [PullRequest] { reviewRequested.filter { !archived.contains($0.key) } }
+    /// アーカイブしたもの (と、表示しない設定なら Draft) を除いたレビュー依頼の PR
+    var visibleReviewRequested: [PullRequest] {
+        reviewRequested.filter { !archived.contains($0.key) && (showsDraftReviewRequests || !$0.isDraft) }
+    }
     /// アーカイブした PR のうち、いまの一覧 (open な PR) に含まれるもの
     var archivedPullRequests: [PullRequest] {
         var seen = Set<PRKey>()

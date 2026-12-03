@@ -3,13 +3,22 @@ import SwiftUI
 struct SidebarView: View {
     @Environment(PullRequestStore.self) private var store
     @Binding var selection: PRSection?
+    @SceneStorage("ReviewRequestedExpanded") private var reviewRequestedExpanded = true
 
     var body: some View {
         List(selection: $selection) {
-            ForEach(PRSection.allCases) { section in
-                Label(section.title, systemImage: section.systemImage)
-                    .badge(unreadCount(for: section))
-                    .tag(section)
+            ForEach(PRSection.topLevel) { section in
+                if section == .reviewRequested(nil) {
+                    DisclosureGroup(isExpanded: $reviewRequestedExpanded) {
+                        ForEach(ReviewTier.allCases, id: \.self) { tier in
+                            row(.reviewRequested(tier))
+                        }
+                    } label: {
+                        row(section)
+                    }
+                } else {
+                    row(section)
+                }
             }
         }
         .navigationSplitViewColumnWidth(min: 160, ideal: 180)
@@ -18,9 +27,16 @@ struct SidebarView: View {
         }
     }
 
+    private func row(_ section: PRSection) -> some View {
+        Label(section.title, systemImage: section.systemImage)
+            .badge(unreadCount(for: section))
+            .tag(section)
+    }
+
     private func unreadCount(for section: PRSection) -> Int {
         switch section {
-        case .reviewRequested: store.unreadCount(in: store.visibleReviewRequested)
+        case .reviewRequested(nil): store.unreadCount(in: store.visibleReviewRequested)
+        case .reviewRequested(let tier?): store.unreadCount(in: store.visibleReviewRequested.filter { ReviewTier($0) == tier })
         case .mine: store.unreadCount(in: store.visibleMine)
         case .inReview, .archived: 0
         }

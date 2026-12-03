@@ -1,16 +1,21 @@
 import SwiftUI
 
-enum PRSection: String, CaseIterable, Identifiable, Hashable {
-    case reviewRequested
+enum PRSection: Identifiable, Hashable {
+    /// 段が nil なら全段
+    case reviewRequested(ReviewTier?)
     case mine
     case inReview
     case archived
+
+    /// サイドバーの最上位の並び
+    static let topLevel: [PRSection] = [.reviewRequested(nil), .mine, .inReview, .archived]
 
     var id: Self { self }
 
     var title: String {
         switch self {
-        case .reviewRequested: "レビュー依頼"
+        case .reviewRequested(nil): "レビュー依頼"
+        case .reviewRequested(let tier?): tier.title
         case .mine: "自分のPR"
         case .inReview: "レビュー中"
         case .archived: "アーカイブ"
@@ -19,7 +24,8 @@ enum PRSection: String, CaseIterable, Identifiable, Hashable {
 
     var systemImage: String {
         switch self {
-        case .reviewRequested: "arrow.triangle.pull"
+        case .reviewRequested(nil): "arrow.triangle.pull"
+        case .reviewRequested(let tier?): tier.systemImage
         case .mine: "person"
         case .inReview: "eye"
         case .archived: "archivebox"
@@ -30,18 +36,21 @@ enum PRSection: String, CaseIterable, Identifiable, Hashable {
 struct ContentView: View {
     @Environment(PullRequestStore.self) private var store
     @Environment(ReviewWorktreeStore.self) private var reviewWorktrees
-    @State private var section: PRSection? = .reviewRequested
+    @State private var section: PRSection? = .reviewRequested(nil)
     @State private var selection: PullRequest.ID?
     @State private var worktreeSelection: ReviewWorktreeStore.Entry.ID?
 
     /// PR を選んでから既読にするまでの時間
     private static let markReadDelay: Duration = .seconds(1)
 
-    private var pullRequests: [PullRequest] {
+    private var listSections: [PullRequestListSection] {
         switch section {
-        case .reviewRequested: store.visibleReviewRequested
-        case .mine: store.visibleMine
-        case .archived: store.archivedPullRequests
+        case .reviewRequested(nil):
+            ReviewTier.group(store.visibleReviewRequested).map { PullRequestListSection(title: $0.tier.title, pullRequests: $0.pullRequests) }
+        case .reviewRequested(let tier?):
+            [PullRequestListSection(title: nil, pullRequests: store.visibleReviewRequested.filter { ReviewTier($0) == tier })]
+        case .mine: [PullRequestListSection(title: nil, pullRequests: store.visibleMine)]
+        case .archived: [PullRequestListSection(title: nil, pullRequests: store.archivedPullRequests)]
         case .inReview, nil: []
         }
     }
@@ -67,8 +76,24 @@ struct ContentView: View {
                 ReviewWorktreeListView(selection: $worktreeSelection)
                     .navigationTitle(PRSection.inReview.title)
             } else if store.hasToken {
-                PullRequestListView(pullRequests: pullRequests, selection: $selection)
+                @Bindable var store = store
+                PullRequestListView(sections: listSections, selection: $selection)
                     .navigationTitle(section?.title ?? "Siding")
+                    // ツールバーに置くと詳細側の右上に回ってしまうので、一覧の下に置く
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if case .reviewRequested = section {
+                            VStack(spacing: 0) {
+                                Divider()
+                                Toggle("Draft も表示する", isOn: $store.showsDraftReviewRequests)
+                                    .toggleStyle(.checkbox)
+                                    .controlSize(.small)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                            }
+                            .background(.bar)
+                        }
+                    }
             } else {
                 ContentUnavailableView {
                     Label("GitHub トークンが未設定です", systemImage: "key")
