@@ -19,9 +19,9 @@ enum PRSection: String, CaseIterable, Identifiable, Hashable {
 
     var systemImage: String {
         switch self {
-        case .reviewRequested: "eye"
+        case .reviewRequested: "arrow.triangle.pull"
         case .mine: "person"
-        case .inReview: "arrow.triangle.branch"
+        case .inReview: "eye"
         case .archived: "archivebox"
         }
     }
