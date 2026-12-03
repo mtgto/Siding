@@ -10,6 +10,7 @@ nonisolated struct GitHubClient: Sendable {
 
     private static let searchDocument = """
     query($q: String!) {
+      viewer { login }
       search(query: $q, type: ISSUE, first: 100) {
         nodes {
           ... on PullRequest {
@@ -20,9 +21,10 @@ nonisolated struct GitHubClient: Sendable {
             updatedAt
             isDraft
             repository { nameWithOwner fullDatabaseId }
-            author { login }
+            author { __typename login }
             totalCommentsCount
             reviewDecision
+            reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
           }
         }
       }
@@ -48,6 +50,7 @@ nonisolated struct GitHubClient: Sendable {
 
     static func parseSearch(_ data: Data) throws -> [PullRequest] {
         let response = try GitHubAPI.decodeGraphQL(SearchResponse.self, from: data)
+        let viewer = response.viewer.login
         return response.search.nodes.compactMap { node -> PullRequest? in
             guard let node, let id = node.id, let number = node.number, let title = node.title,
                   let url = node.url, let updatedAt = node.updatedAt,
@@ -57,7 +60,9 @@ nonisolated struct GitHubClient: Sendable {
                 id: id, number: number, title: title, url: url, updatedAt: updatedAt,
                 isDraft: node.isDraft ?? false, repository: repository, repositoryID: repositoryID,
                 authorLogin: node.author?.login, commentCount: node.totalCommentsCount ?? 0,
-                reviewDecision: node.reviewDecision.flatMap(ReviewDecision.init(rawValue:))
+                reviewDecision: node.reviewDecision.flatMap(ReviewDecision.init(rawValue:)),
+                authorIsBot: node.author?.__typename == "Bot",
+                isReviewRequestedFromMe: node.reviewRequests?.nodes.contains { $0?.requestedReviewer?.login == viewer } ?? false
             )
         }
         .sorted { $0.updatedAt > $1.updatedAt }
@@ -139,6 +144,8 @@ private nonisolated struct SummaryRepository: Decodable, Sendable {
 }
 
 private nonisolated struct SearchResponse: Decodable, Sendable {
+    struct Viewer: Decodable, Sendable { let login: String }
+    let viewer: Viewer
     let search: Search
     struct Search: Decodable, Sendable { let nodes: [Node?] }
     struct Node: Decodable, Sendable {
@@ -147,7 +154,19 @@ private nonisolated struct SearchResponse: Decodable, Sendable {
             /// BigInt は JSON では文字列で返る。REST の `repository.id` と同じ値。
             let fullDatabaseId: String?
         }
-        struct Author: Decodable, Sendable { let login: String }
+        struct Author: Decodable, Sendable {
+            /// User / Bot / Mannequin など
+            let __typename: String?
+            let login: String
+        }
+        struct ReviewRequests: Decodable, Sendable {
+            struct Request: Decodable, Sendable {
+                /// User 以外 (Team など) は login を取らないので空のオブジェクトになる。見えないチームは null
+                struct Reviewer: Decodable, Sendable { let login: String? }
+                let requestedReviewer: Reviewer?
+            }
+            let nodes: [Request?]
+        }
         let id: String?
         let number: Int?
         let title: String?
@@ -159,5 +178,6 @@ private nonisolated struct SearchResponse: Decodable, Sendable {
         let totalCommentsCount: Int?
         /// 未知の値が増えてもデコードが失敗しないよう文字列で受ける
         let reviewDecision: String?
+        let reviewRequests: ReviewRequests?
     }
 }

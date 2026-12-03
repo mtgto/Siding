@@ -1,10 +1,21 @@
 import SwiftUI
 
+/// 一覧の見出し付きの区切り。見出しが nil なら区切らずに並べる
+struct PullRequestListSection: Identifiable {
+    let title: String?
+    let pullRequests: [PullRequest]
+
+    var id: String { title ?? "" }
+}
+
 struct PullRequestListView: View {
     @Environment(PullRequestStore.self) private var store
-    let pullRequests: [PullRequest]
+    let sections: [PullRequestListSection]
     @Binding var selection: PullRequest.ID?
     @Environment(\.openWindow) private var openWindow
+
+    /// 表示順に並べた PR (j/k の移動とダブルクリックで使う)
+    private var pullRequests: [PullRequest] { sections.flatMap(\.pullRequests) }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -39,9 +50,14 @@ struct PullRequestListView: View {
     }
 
     private var list: some View {
-        List(pullRequests, selection: $selection) { pr in
-            PullRequestRow(pullRequest: pr, isUnread: store.isUnread(pr))
-                .tag(pr.id)
+        List(selection: $selection) {
+            ForEach(sections) { section in
+                if let title = section.title {
+                    Section(title) { rows(section.pullRequests) }
+                } else {
+                    rows(section.pullRequests)
+                }
+            }
         }
         // ダブルクリックと Enter (primaryAction) でレビューウィンドウを開く
         .contextMenu(forSelectionType: PullRequest.ID.self) { ids in
@@ -82,6 +98,13 @@ struct PullRequestListView: View {
             }
         }
         .navigationSplitViewColumnWidth(min: 280, ideal: 340)
+    }
+
+    private func rows(_ pullRequests: [PullRequest]) -> some View {
+        ForEach(pullRequests) { pr in
+            PullRequestRow(pullRequest: pr, isUnread: store.isUnread(pr))
+                .tag(pr.id)
+        }
     }
 }
 

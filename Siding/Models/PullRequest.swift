@@ -39,6 +39,41 @@ nonisolated struct PullRequest: Identifiable, Hashable, Sendable {
     /// 会話のコメントとインラインコメント (返信を含む) の合計。GraphQL の `totalCommentsCount`
     let commentCount: Int
     let reviewDecision: ReviewDecision?
+    /// 作者が GitHub App などの Bot
+    var authorIsBot = false
+    /// 自分個人にレビューが依頼されている (チーム経由だけなら false)
+    var isReviewRequestedFromMe = false
 
     var key: PRKey { PRKey(repositoryID: repositoryID, number: number) }
+}
+
+/// レビュー依頼の一覧での段。宣言順に上から並べる
+nonisolated enum ReviewTier: CaseIterable, Sendable {
+    case direct
+    case team
+    case bot
+
+    init(_ pr: PullRequest) {
+        if pr.authorIsBot {
+            self = .bot
+        } else if pr.isReviewRequestedFromMe {
+            self = .direct
+        } else {
+            self = .team
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .direct: "あなた宛て"
+        case .team: "チーム宛て"
+        case .bot: "Bot"
+        }
+    }
+
+    /// 段ごとに分ける。段の中は元の順を保ち、空の段は含めない
+    static func group(_ pullRequests: [PullRequest]) -> [(tier: ReviewTier, pullRequests: [PullRequest])] {
+        let byTier = Dictionary(grouping: pullRequests, by: ReviewTier.init)
+        return allCases.compactMap { tier in byTier[tier].map { (tier, $0) } }
+    }
 }

@@ -37,11 +37,12 @@ struct ContentView: View {
     /// PR を選んでから既読にするまでの時間
     private static let markReadDelay: Duration = .seconds(1)
 
-    private var pullRequests: [PullRequest] {
+    private var listSections: [PullRequestListSection] {
         switch section {
-        case .reviewRequested: store.visibleReviewRequested
-        case .mine: store.visibleMine
-        case .archived: store.archivedPullRequests
+        case .reviewRequested:
+            ReviewTier.group(store.visibleReviewRequested).map { PullRequestListSection(title: $0.tier.title, pullRequests: $0.pullRequests) }
+        case .mine: [PullRequestListSection(title: nil, pullRequests: store.visibleMine)]
+        case .archived: [PullRequestListSection(title: nil, pullRequests: store.archivedPullRequests)]
         case .inReview, nil: []
         }
     }
@@ -67,8 +68,15 @@ struct ContentView: View {
                 ReviewWorktreeListView(selection: $worktreeSelection)
                     .navigationTitle(PRSection.inReview.title)
             } else if store.hasToken {
-                PullRequestListView(pullRequests: pullRequests, selection: $selection)
+                @Bindable var store = store
+                PullRequestListView(sections: listSections, selection: $selection)
                     .navigationTitle(section?.title ?? "Siding")
+                    .toolbar {
+                        if section == .reviewRequested {
+                            Toggle("Draft を表示", systemImage: "pencil.and.list.clipboard", isOn: $store.showsDraftReviewRequests)
+                                .help("Draft のレビュー依頼も表示する")
+                        }
+                    }
             } else {
                 ContentUnavailableView {
                     Label("GitHub トークンが未設定です", systemImage: "key")
