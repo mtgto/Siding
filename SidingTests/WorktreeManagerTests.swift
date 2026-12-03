@@ -93,6 +93,50 @@ struct WorktreeManagerTests {
         }
     }
 
+    @Test func listPullRequestNumbersReadsMarkedLines() async throws {
+        // ログインシェルの起動時の出力が前に混じる
+        let runner = FakeRunner(stdout: "Welcome to the pod\npr 12\npr 3\npr 12\npr abc\npr 0\ndone\n")
+        #expect(try await WorktreeManager(config: config(), runner: runner).listPullRequestNumbers() == [3, 12])
+        #expect(runner.calls == [["/bin/sh", "-lc", WorktreeManager.listScript, "sh", "/Users/me/siding work/octo/app"]])
+    }
+
+    @Test(arguments: ["", "pr 1\n", "done\npr 1\n"])
+    func listPullRequestNumbersRejectsUnfinishedOutput(_ stdout: String) async {
+        await #expect(throws: WorktreeError.self) {
+            try await WorktreeManager(config: config(), runner: FakeRunner(stdout: stdout)).listPullRequestNumbers()
+        }
+    }
+
+    @Test func listPullRequestNumbersFailureCarriesStderr() async {
+        let runner = FakeRunner(stdout: "", status: 1, stderr: "error: unable to upgrade connection\n")
+        await #expect(throws: WorktreeError.failed("error: unable to upgrade connection")) {
+            try await WorktreeManager(config: config(), runner: runner).listPullRequestNumbers()
+        }
+    }
+
+    @Test func listScriptFindsOnlyWorktreesWithGitOnDisk() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "siding it's \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = WorkspaceConfig(repository: "octo/app", location: .local, repositoryPath: "/unused", workRoot: root.path + "/", setupCommand: nil)
+        let manager = WorktreeManager(config: config, runner: ProcessRunner(environment: ProcessInfo.processInfo.environment))
+        // 置き場所のディレクトリがまだなければ空
+        #expect(try await manager.listPullRequestNumbers() == [])
+
+        let directory = URL(filePath: config.repositoryDirectory)
+        func make(_ path: String) throws {
+            try FileManager.default.createDirectory(at: directory.appending(path: path), withIntermediateDirectories: true)
+        }
+        // git worktree の .git はファイル
+        try make("pr-1/worktree")
+        try Data("gitdir: /x\n".utf8).write(to: directory.appending(path: "pr-1/worktree/.git"))
+        try make("pr-12/worktree/.git")
+        // 作りかけ、worktree のない PR のディレクトリ、番号でないもの
+        try make("pr-2/worktree")
+        try make("pr-3")
+        try make("pr-x/worktree/.git")
+        #expect(try await manager.listPullRequestNumbers() == [1, 12])
+    }
+
     @Test func prepareRejectsMalformedSHAWithoutRunningGit() async {
         let runner = FakeRunner(stdout: "created\n")
         await #expect(throws: WorktreeError.self) {

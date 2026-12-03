@@ -62,6 +62,80 @@ nonisolated struct GitHubClient: Sendable {
         }
         .sorted { $0.updatedAt > $1.updatedAt }
     }
+
+    /// PR のタイトル・状態・更新時刻を 1 回の GraphQL でまとめて取得する。見つからない PR (消された、見る権限がない) は結果に含めない
+    func pullRequestSummaries(_ refs: [PRRef]) async throws -> [PRRef: PRSummary] {
+        var seen = Set<PRRef>()
+        let refs = refs.filter { seen.insert($0).inserted }
+        guard !refs.isEmpty else { return [:] }
+        var request = GitHubAPI.request(url: GitHubAPI.graphQLURL, token: token, method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try Self.summariesBody(refs)
+
+        let (data, response) = try await GitHubAPI.session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
+        Log.network.info("POST graphql pull request summaries status=\(http.statusCode, privacy: .public) refs=\(refs.map { "\($0.repository)#\($0.number)" }, privacy: .public) rateLimitRemaining=\(http.value(forHTTPHeaderField: "X-RateLimit-Remaining") ?? "-", privacy: .public)")
+        try GitHubError.check(http, body: data)
+        return try Self.parseSummaries(data, refs: refs)
+    }
+
+    /// PR ごとに `p<i>` の別名を付けて並べた query。owner・name・番号は `$o<i>` `$n<i>` `$p<i>` の変数で渡し、query には埋め込まない
+    static func summariesBody(_ refs: [PRRef]) throws -> Data {
+        let indices = refs.indices
+        let parameters = indices.map { "$o\($0): String!, $n\($0): String!, $p\($0): Int!" }.joined(separator: ", ")
+        let fields = indices.map { "  p\($0): repository(owner: $o\($0), name: $n\($0)) { pullRequest(number: $p\($0)) { title state url updatedAt } }" }
+        var variables: [String: SummaryVariable] = [:]
+        for (index, ref) in zip(indices, refs) {
+            variables["o\(index)"] = .string(ref.owner)
+            variables["n\(index)"] = .string(ref.name)
+            variables["p\(index)"] = .int(ref.number)
+        }
+        let document = "query(\(parameters)) {\n\(fields.joined(separator: "\n"))\n}"
+        return try JSONEncoder().encode(GraphQLRequest(query: document, variables: variables))
+    }
+
+    /// - Parameter refs: `summariesBody` に渡したものと同じ順
+    static func parseSummaries(_ data: Data, refs: [PRRef]) throws -> [PRRef: PRSummary] {
+        let response = try GitHubAPI.decodeGraphQL([String: SummaryRepository?].self, from: data, allowsPartial: true)
+        var summaries: [PRRef: PRSummary] = [:]
+        for (index, ref) in refs.enumerated() {
+            guard let node = response["p\(index)"]??.pullRequest else { continue }
+            let state: PRState
+            switch node.state {
+            case "OPEN": state = .open
+            case "CLOSED": state = .closed
+            case "MERGED": state = .merged
+            default: continue
+            }
+            summaries[ref] = PRSummary(title: node.title, state: state, url: node.url, updatedAt: node.updatedAt)
+        }
+        return summaries
+    }
+}
+
+private nonisolated enum SummaryVariable: Encodable, Sendable {
+    case string(String)
+    case int(Int)
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let value): try container.encode(value)
+        case .int(let value): try container.encode(value)
+        }
+    }
+}
+
+private nonisolated struct SummaryRepository: Decodable, Sendable {
+    struct PullRequest: Decodable, Sendable {
+        let title: String
+        /// OPEN / CLOSED / MERGED
+        let state: String
+        let url: URL
+        let updatedAt: Date
+    }
+    /// 番号の PR がリポジトリになければ null
+    let pullRequest: PullRequest?
 }
 
 private nonisolated struct SearchResponse: Decodable, Sendable {

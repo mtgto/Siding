@@ -24,18 +24,22 @@ struct SidingApp: App {
     static let mainWindowID = "main"
 
     @State private var store: PullRequestStore
+    @State private var reviewWorktrees: ReviewWorktreeStore
 
     init() {
         // PullRequestStore がアーカイブや設定を読む前に、サンドボックスだったころのデータを持ってくる
         SandboxMigration.migrateIfNeeded(defaults: .standard, appSupport: .applicationSupportDirectory)
         _store = State(initialValue: PullRequestStore(
             defaults: .standard, archiveURL: LiveStorage.archiveURL, tokenStorage: LiveStorage.token))
+        _reviewWorktrees = State(initialValue: ReviewWorktreeStore(
+            configs: { Array(LiveStorage.workspaceConfigs.configs.values) }, loadToken: LiveStorage.token.load, runner: ProcessRunner()))
     }
 
     var body: some Scene {
         Window("Siding", id: Self.mainWindowID) {
             ContentView()
                 .environment(store)
+                .environment(reviewWorktrees)
                 .task { store.start() }
         }
         .commands {
@@ -46,6 +50,7 @@ struct SidingApp: App {
             CommandGroup(after: .toolbar) {
                 Button("一覧を再読み込み") {
                     Task { await store.refreshAll() }
+                    Task { await reviewWorktrees.refresh() }
                 }
                 .keyboardShortcut("r", modifiers: .command)
             }
@@ -60,6 +65,7 @@ struct SidingApp: App {
                 ReviewWindow(ref: ref)
                     // 一覧の updatedAt から PR の更新に気づくため
                     .environment(store)
+                    .environment(reviewWorktrees)
             }
         }
         .defaultSize(width: 1400, height: 900)
