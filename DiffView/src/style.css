@@ -310,6 +310,79 @@ a {
 .markdown tr:nth-child(2n) td {
   background: var(--bg-subtle);
 }
+/* 提案された変更 (GitHub の body_html の Suggested change)。変更前と変更後の行の表を、差分と同じ見た目にする */
+.markdown .js-suggested-changes-blob {
+  --deletion-bg: #ffebe9;
+  --deletion-num-bg: #ffcecb;
+  --addition-bg: #dafbe1;
+  --addition-num-bg: #aceebb;
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+@media (prefers-color-scheme: dark) {
+  .markdown .js-suggested-changes-blob {
+    --deletion-bg: rgba(248, 81, 73, 0.1);
+    --deletion-num-bg: rgba(248, 81, 73, 0.3);
+    --addition-bg: rgba(46, 160, 67, 0.15);
+    --addition-num-bg: rgba(63, 185, 80, 0.3);
+  }
+}
+.markdown .js-suggested-changes-blob > div:first-child {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+.markdown .js-suggested-changes-blob table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+}
+.markdown .js-suggested-changes-blob td {
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  font:
+    12px/20px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.markdown .js-suggested-changes-blob .blob-code-inner {
+  white-space: pre;
+}
+.markdown .js-suggested-changes-blob .blob-num {
+  width: 1%;
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+}
+/* 行番号は threads.ts が入れる。入れられなかった行 (outdated など) は GitHub のままの `·` なので出さない */
+.markdown .js-suggested-changes-blob .blob-num:not([data-line-number='·'])::before {
+  content: attr(data-line-number);
+}
+.markdown .js-suggested-changes-blob .blob-code-deletion::before {
+  content: '- ';
+  color: var(--muted);
+}
+.markdown .js-suggested-changes-blob .blob-code-addition::before {
+  content: '+ ';
+  color: var(--muted);
+}
+.markdown .js-suggested-changes-blob .blob-num-deletion {
+  background: var(--deletion-num-bg);
+}
+.markdown .js-suggested-changes-blob .blob-code-deletion {
+  background: var(--deletion-bg);
+}
+.markdown .js-suggested-changes-blob .blob-num-addition {
+  background: var(--addition-num-bg);
+}
+.markdown .js-suggested-changes-blob .blob-code-addition {
+  background: var(--addition-bg);
+}
 /* コードブロックの色付け。GitHub の body_html に付いている pl-* クラスに GitHub (Primer) と同じ色を当てる */
 .markdown .highlight pre {
   background: var(--bg-subtle);
