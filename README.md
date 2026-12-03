@@ -60,6 +60,8 @@ defaults write net.mtgto.Siding NotificationsSinceDays -int 14
 
 - 通知の取得件数を減らす: 未読の通知が多いと、通知に変化があるたびに最大10ページ (10リクエスト) を取り直している。`participating=true` を付ければ、自分が直接関わっている通知 (author / review_requested / mention / comment など) だけに絞れる。ただし、チーム宛てのレビュー依頼の通知が含まれるかは未確認。rate limit の消費が1時間に1000を超えるようなら対応する。
 
+- レビュー中の一覧から worktree を消すとき、Kubernetes やコンテナの置き場所では、ウィンドウを閉じて止めた準備 (fetch や `git worktree add`) が中でまだ動いていることがある。`kubectl exec` などを終了しても中のプロセスは止まらないため。ローカルでは子プロセスがパイプを閉じるまで待つので重ならない
+
 ### レビューウィンドウ
 
 - PR概要を右サイドバーや別ウィンドウにも表示できるようにする

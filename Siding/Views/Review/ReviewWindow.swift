@@ -71,11 +71,16 @@ struct ReviewWindow: View {
                     selectedFinding = id
                 }
             }
-            // ウィンドウを閉じたら claude のプロセスを終了する
-            .onDisappear { claude?.stop() }
             // 開いている間は、レビュー中の一覧から worktree を消せないようにする
             .onAppear { reviewWorktrees.windowOpened(ref) }
-            .onDisappear { Task { await reviewWorktrees.windowClosed(ref) } }
+            // ウィンドウを閉じたら claude のプロセスを終了する。準備 (worktree の作成) が止まるまでは一覧から消せないままにする
+            .onDisappear {
+                let claude = claude
+                Task {
+                    await claude?.stopAndWait()
+                    await reviewWorktrees.windowClosed(ref)
+                }
+            }
     }
 
     /// このリポジトリの置き場所 (名前順)
