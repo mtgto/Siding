@@ -71,6 +71,14 @@ nonisolated enum ReviewTier: CaseIterable, Sendable {
         }
     }
 
+    var systemImage: String {
+        switch self {
+        case .direct: "person.crop.circle"
+        case .team: "person.3"
+        case .bot: "gearshape.2"
+        }
+    }
+
     /// 段ごとに分ける。段の中は元の順を保ち、空の段は含めない
     static func group(_ pullRequests: [PullRequest]) -> [(tier: ReviewTier, pullRequests: [PullRequest])] {
         let byTier = Dictionary(grouping: pullRequests, by: ReviewTier.init)

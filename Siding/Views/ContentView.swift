@@ -1,16 +1,21 @@
 import SwiftUI
 
-enum PRSection: String, CaseIterable, Identifiable, Hashable {
-    case reviewRequested
+enum PRSection: Identifiable, Hashable {
+    /// 段が nil なら全段
+    case reviewRequested(ReviewTier?)
     case mine
     case inReview
     case archived
+
+    /// サイドバーの最上位の並び
+    static let topLevel: [PRSection] = [.reviewRequested(nil), .mine, .inReview, .archived]
 
     var id: Self { self }
 
     var title: String {
         switch self {
-        case .reviewRequested: "レビュー依頼"
+        case .reviewRequested(nil): "レビュー依頼"
+        case .reviewRequested(let tier?): tier.title
         case .mine: "自分のPR"
         case .inReview: "レビュー中"
         case .archived: "アーカイブ"
@@ -19,7 +24,8 @@ enum PRSection: String, CaseIterable, Identifiable, Hashable {
 
     var systemImage: String {
         switch self {
-        case .reviewRequested: "arrow.triangle.pull"
+        case .reviewRequested(nil): "arrow.triangle.pull"
+        case .reviewRequested(let tier?): tier.systemImage
         case .mine: "person"
         case .inReview: "eye"
         case .archived: "archivebox"
@@ -30,7 +36,7 @@ enum PRSection: String, CaseIterable, Identifiable, Hashable {
 struct ContentView: View {
     @Environment(PullRequestStore.self) private var store
     @Environment(ReviewWorktreeStore.self) private var reviewWorktrees
-    @State private var section: PRSection? = .reviewRequested
+    @State private var section: PRSection? = .reviewRequested(nil)
     @State private var selection: PullRequest.ID?
     @State private var worktreeSelection: ReviewWorktreeStore.Entry.ID?
 
@@ -39,8 +45,10 @@ struct ContentView: View {
 
     private var listSections: [PullRequestListSection] {
         switch section {
-        case .reviewRequested:
+        case .reviewRequested(nil):
             ReviewTier.group(store.visibleReviewRequested).map { PullRequestListSection(title: $0.tier.title, pullRequests: $0.pullRequests) }
+        case .reviewRequested(let tier?):
+            [PullRequestListSection(title: nil, pullRequests: store.visibleReviewRequested.filter { ReviewTier($0) == tier })]
         case .mine: [PullRequestListSection(title: nil, pullRequests: store.visibleMine)]
         case .archived: [PullRequestListSection(title: nil, pullRequests: store.archivedPullRequests)]
         case .inReview, nil: []
@@ -72,7 +80,7 @@ struct ContentView: View {
                 PullRequestListView(sections: listSections, selection: $selection)
                     .navigationTitle(section?.title ?? "Siding")
                     .toolbar {
-                        if section == .reviewRequested {
+                        if case .reviewRequested = section {
                             Toggle("Draft を表示", systemImage: "pencil.and.list.clipboard", isOn: $store.showsDraftReviewRequests)
                                 .help("Draft のレビュー依頼も表示する")
                         }
