@@ -91,10 +91,9 @@ final class ReviewWorktreeStore {
         defer { deleting.remove(entry.id) }
         try await WorktreeManager(config: entry.location, runner: runner).remove(entry.ref)
         entries.removeAll { $0.id == entry.id }
-        // 消す前に始まった refresh は消した worktree を数えているので、その結果を捨てる
+        // 消す前に始まった refresh は消した worktree を数えているので、調べ直して古い結果を捨てる
         if isLoading {
-            generation += 1
-            isLoading = false
+            await refresh()
         }
     }
 

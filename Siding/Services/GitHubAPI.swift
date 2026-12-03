@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 nonisolated enum GitHubError: LocalizedError, Sendable {
     case unauthorized
@@ -138,8 +139,11 @@ nonisolated extension GitHubAPI {
     /// - Parameter allowsPartial: true なら、`errors` があっても `data` が返っていればそれを使う (見つからない PR だけが null になるときなど)
     static func decodeGraphQL<Payload: Decodable & Sendable>(_ type: Payload.Type, from data: Data, allowsPartial: Bool = false) throws -> Payload {
         let response = try decoder().decode(GraphQLResponse<Payload>.self, from: data)
-        if let errors = response.errors, !errors.isEmpty, !(allowsPartial && response.data != nil) {
-            throw GitHubError.graphQL(messages: errors.map(\.message))
+        if let errors = response.errors, !errors.isEmpty {
+            guard allowsPartial, response.data != nil else {
+                throw GitHubError.graphQL(messages: errors.map(\.message))
+            }
+            Log.network.info("graphql partial errors=\(errors.map(\.message), privacy: .public)")
         }
         guard let payload = response.data else { throw GitHubError.invalidResponse }
         return payload
