@@ -53,6 +53,8 @@ struct SidingApp: App {
                     Task { await reviewWorktrees.refresh() }
                 }
                 .keyboardShortcut("r", modifiers: .command)
+                Toggle("Draft のレビュー依頼も表示する", isOn: $store.showsDraftReviewRequests)
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
             }
             // ⌘P は印刷ではなく、レビューウィンドウのファイル検索に使う
             CommandGroup(replacing: .printItem) {

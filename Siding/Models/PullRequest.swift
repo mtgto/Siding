@@ -74,7 +74,7 @@ nonisolated enum ReviewTier: CaseIterable, Sendable {
     var systemImage: String {
         switch self {
         case .direct: "person.crop.circle"
-        case .team: "person.2"
+        case .team: "person.2.circle"
         case .bot: "cpu"
         }
     }
