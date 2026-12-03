@@ -79,10 +79,19 @@ struct ContentView: View {
                 @Bindable var store = store
                 PullRequestListView(sections: listSections, selection: $selection)
                     .navigationTitle(section?.title ?? "Siding")
-                    .toolbar {
+                    // ツールバーに置くと詳細側の右上に回ってしまうので、一覧の下に置く
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
                         if case .reviewRequested = section {
-                            Toggle("Draft を表示", systemImage: "pencil.and.list.clipboard", isOn: $store.showsDraftReviewRequests)
-                                .help("Draft のレビュー依頼も表示する")
+                            VStack(spacing: 0) {
+                                Divider()
+                                Toggle("Draft も表示する", isOn: $store.showsDraftReviewRequests)
+                                    .toggleStyle(.checkbox)
+                                    .controlSize(.small)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                            }
+                            .background(.bar)
                         }
                     }
             } else {
