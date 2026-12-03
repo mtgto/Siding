@@ -25,6 +25,34 @@ export function resolveButton(thread: ThreadPayload): { label: string; resolved:
   return thread.isResolved ? { label: '未解決に戻す', resolved: false } : { label: '解決済みにする', resolved: true };
 }
 
+/**
+ * 提案された変更の行番号。変更前の行はコメントした範囲 (最後の行が line) そのもので、変更後の行は範囲の先頭から数える。
+ * 行がわからない (outdated) か変更前の行の側 (LEFT) なら null
+ */
+export function suggestionLineNumbers(
+  thread: Pick<ThreadPayload, 'side' | 'line'>,
+  deletions: number,
+  additions: number,
+): { deletions: number[]; additions: number[] } | null {
+  if (thread.side !== 'RIGHT' || thread.line === null || deletions === 0) return null;
+  const start = thread.line - deletions + 1;
+  if (start < 1) return null;
+  const range = (count: number) => Array.from({ length: count }, (_, i) => start + i);
+  return { deletions: range(deletions), additions: range(additions) };
+}
+
+/** GitHub の body_html の提案された変更 (行番号が `·`) に行番号を入れる */
+function numberSuggestedChanges(body: HTMLElement, thread: ThreadPayload) {
+  for (const blob of body.querySelectorAll('.js-suggested-changes-blob')) {
+    const deletions = [...blob.querySelectorAll<HTMLElement>('.blob-num-deletion')];
+    const additions = [...blob.querySelectorAll<HTMLElement>('.blob-num-addition')];
+    const numbers = suggestionLineNumbers(thread, deletions.length, additions.length);
+    if (!numbers) continue;
+    deletions.forEach((cell, i) => (cell.dataset.lineNumber = String(numbers.deletions[i])));
+    additions.forEach((cell, i) => (cell.dataset.lineNumber = String(numbers.additions[i])));
+  }
+}
+
 function renderThread(thread: ThreadPayload, handlers: ThreadHandlers): HTMLElement {
   // 解決済みのスレッドはたたんでおく
   const details = document.createElement('details');
@@ -59,6 +87,7 @@ function renderThread(thread: ThreadPayload, handlers: ThreadHandlers): HTMLElem
     body.className = 'comment-body markdown';
     // GitHub がサニタイズ済みの HTML (bodyHTML) なのでそのまま入れる
     body.innerHTML = comment.bodyHTML;
+    numberSuggestedChanges(body, thread);
     item.append(header, body);
     if (comment.canEdit) {
       // スレッドの返信・解決ボタンと同じく、本文の下に置く

@@ -356,14 +356,20 @@ a {
 .markdown .js-suggested-changes-blob .blob-num {
   width: 1%;
   color: var(--muted);
-  text-align: center;
+  text-align: right;
   user-select: none;
 }
-.markdown .js-suggested-changes-blob .blob-num-deletion::before {
-  content: '-';
+/* 行番号は threads.ts が入れる。入れられなかった行 (outdated など) は GitHub のままの `·` なので出さない */
+.markdown .js-suggested-changes-blob .blob-num:not([data-line-number='·'])::before {
+  content: attr(data-line-number);
 }
-.markdown .js-suggested-changes-blob .blob-num-addition::before {
-  content: '+';
+.markdown .js-suggested-changes-blob .blob-code-deletion::before {
+  content: '- ';
+  color: var(--muted);
+}
+.markdown .js-suggested-changes-blob .blob-code-addition::before {
+  content: '+ ';
+  color: var(--muted);
 }
 .markdown .js-suggested-changes-blob .blob-num-deletion {
   background: var(--deletion-num-bg);
