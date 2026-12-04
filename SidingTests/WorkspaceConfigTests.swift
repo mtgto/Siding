@@ -206,11 +206,15 @@ struct WorkspaceConfigTests {
         #expect(draft.config == nil)
         draft.pod = "foo-0"
         #expect(draft.config?.location == .kubernetes(context: "ctx", namespace: "ns", pod: "foo-0", container: nil))
+        // Kubernetes で名前が空なら Pod 名にする
+        draft.name = ""
+        #expect(draft.config?.name == "foo-0")
         draft.kind = .container
         #expect(draft.config == nil)
         draft.engine = .podman
         draft.containerName = " siding-dev "
         #expect(draft.config?.location == .container(engine: .podman, name: "siding-dev"))
+        #expect(draft.config?.name == "コンテナ")
         // exec のオプションとして読まれる名前は受け付けない
         draft.containerName = "--privileged"
         #expect(draft.config == nil)
