@@ -13,6 +13,8 @@ struct ReviewWindow: View {
     @State private var workspaceConfigs = LiveStorage.workspaceConfigs
     /// このウィンドウで選んだ置き場所。置き場所が複数あるリポジトリでは、開くたびに選ぶ
     @State private var chosenLocation: UUID?
+    /// 置き場所と一緒に選んだチェックアウトの設定
+    @State private var chosenCheckout: CheckoutChoice?
     @Environment(\.openURL) private var openURL
     @Environment(PullRequestStore.self) private var store
     @Environment(ReviewWorktreeStore.self) private var reviewWorktrees
@@ -100,7 +102,8 @@ struct ReviewWindow: View {
         locations.count > 1 && workspaceConfig == nil
     }
 
-    private func choose(_ location: WorkspaceConfig) {
+    private func choose(_ location: WorkspaceConfig, checkout: CheckoutChoice?) {
+        chosenCheckout = checkout
         chosenLocation = location.id
         LiveStorage.claudeSessions.setLastLocation(location.id, for: ref)
     }
@@ -115,7 +118,7 @@ struct ReviewWindow: View {
             claude = nil
             return
         }
-        let pane = ClaudePane(ref: ref, detail: detail, config: config, sessions: LiveStorage.claudeSessions)
+        let pane = ClaudePane(ref: ref, detail: detail, config: config, checkout: chosenCheckout, sessions: LiveStorage.claudeSessions)
         claude = pane
         pane.begin()
     }
@@ -186,7 +189,7 @@ struct ReviewWindow: View {
                         ClaudeLocationChooser(
                             locations: locations,
                             lastUsed: LiveStorage.claudeSessions.lastLocation(for: ref),
-                            choose: choose
+                            choose: { choose($0, checkout: $1) }
                         )
                         .ignoresSafeArea(.container, edges: .top)
                         .frame(minHeight: 120, idealHeight: 320)
@@ -369,7 +372,7 @@ struct ReviewWindow: View {
                     ForEach(locations) { location in
                         Toggle(location.name, isOn: Binding(
                             get: { workspaceConfig?.id == location.id },
-                            set: { if $0 { choose(location) } }
+                            set: { if $0 { choose(location, checkout: nil) } }
                         ))
                     }
                 }
