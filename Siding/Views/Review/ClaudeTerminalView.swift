@@ -126,8 +126,8 @@ struct ClaudePaneView: View {
         case .preparing:
             ProgressView("worktree を準備しています…")
         case .choosingProfile(let profiles):
-            CheckoutProfileChooser(profiles: profiles) { profile in
-                Task { await pane.chooseProfile(profile) }
+            CheckoutProfileChooser(profiles: profiles) { choice in
+                Task { await pane.chooseProfile(choice) }
             }
         case .failed(let message):
             ContentUnavailableView {
@@ -155,39 +155,78 @@ struct ClaudePaneView: View {
     }
 }
 
-/// 置き場所が複数あるリポジトリで、Claude をどこで起動するかを選ぶ。前回使った置き場所を既定のボタンにする
+/// 置き場所が複数あるリポジトリで、Claude をどこで起動するかを選ぶ。前回使った置き場所を既定のボタンにする。
+/// チェックアウトの設定がある置き場所は、ボタンの横の Picker で worktree を初めて作るときの設定も選んでおけるようにする
 struct ClaudeLocationChooser: View {
     let locations: [WorkspaceConfig]
     let lastUsed: UUID?
-    let choose: (WorkspaceConfig) -> Void
+    /// 設定のない置き場所では nil
+    let choose: (WorkspaceConfig, CheckoutChoice?) -> Void
+
+    /// 置き場所ごとに Picker で選んだ設定。選んでいなければ最初の設定
+    @State private var checkouts: [UUID: CheckoutChoice] = [:]
 
     var body: some View {
         VStack(spacing: 12) {
             Text("Claude を起動する置き場所を選んでください")
                 .font(.headline)
-            HStack {
+            HStack(spacing: 16) {
                 ForEach(locations) { location in
-                    if location.id == lastUsed {
-                        Button(location.name) { choose(location) }
-                            .keyboardShortcut(.defaultAction)
-                            .buttonStyle(.borderedProminent)
-                            .help("前回使った置き場所: \(location.location.summary)")
-                    } else {
-                        Button(location.name) { choose(location) }
-                            .help(location.location.summary)
+                    HStack(spacing: 4) {
+                        locationButton(location)
+                        if !location.checkoutProfiles.isEmpty {
+                            checkoutPicker(location)
+                        }
                     }
                 }
             }
+            if locations.contains(where: { !$0.checkoutProfiles.isEmpty }) {
+                Text("worktree がすでにあれば、チェックアウトの設定は使わずにそのまま開きます")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func locationButton(_ location: WorkspaceConfig) -> some View {
+        let button = Button(location.name) { choose(location, checkout(for: location)) }
+        if location.id == lastUsed {
+            button
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .help("前回使った置き場所: \(location.location.summary)")
+        } else {
+            button
+                .help(location.location.summary)
+        }
+    }
+
+    private func checkoutPicker(_ location: WorkspaceConfig) -> some View {
+        Picker("チェックアウトの設定", selection: Binding(
+            get: { checkout(for: location) ?? .all },
+            set: { checkouts[location.id] = $0 }
+        )) {
+            ForEach(location.checkoutProfiles) { profile in
+                Text(profile.name).tag(CheckoutChoice.profile(profile))
+            }
+            Text("すべて").tag(CheckoutChoice.all)
+        }
+        .labelsHidden()
+        .fixedSize()
+        .help("worktree を初めて作るときにチェックアウトするディレクトリ")
+    }
+
+    private func checkout(for location: WorkspaceConfig) -> CheckoutChoice? {
+        checkouts[location.id] ?? location.checkoutProfiles.first.map(CheckoutChoice.profile)
     }
 }
 
 /// worktree を初めて作るときに、どのチェックアウトの設定で作るかを選ぶ。最初の設定を既定のボタンにする
 struct CheckoutProfileChooser: View {
     let profiles: [WorkspaceConfig.CheckoutProfile]
-    /// nil ならすべてチェックアウトする
-    let choose: (WorkspaceConfig.CheckoutProfile?) -> Void
+    let choose: (CheckoutChoice) -> Void
 
     var body: some View {
         VStack(spacing: 12) {
@@ -195,7 +234,7 @@ struct CheckoutProfileChooser: View {
                 .font(.headline)
             HStack {
                 ForEach(profiles) { profile in
-                    let button = Button(profile.name) { choose(profile) }
+                    let button = Button(profile.name) { choose(.profile(profile)) }
                         .help(profile.directories.joined(separator: "\n"))
                     if profile.id == profiles.first?.id {
                         button
@@ -205,7 +244,7 @@ struct CheckoutProfileChooser: View {
                         button
                     }
                 }
-                Button("すべてチェックアウト") { choose(nil) }
+                Button("すべてチェックアウト") { choose(.all) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

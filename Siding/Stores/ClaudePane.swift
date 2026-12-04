@@ -10,6 +10,20 @@ struct TerminalLaunch: Equatable {
     let environment: [String: String]
 }
 
+/// worktree を初めて作るときに何をチェックアウトするか
+enum CheckoutChoice: Hashable {
+    case all
+    case profile(WorkspaceConfig.CheckoutProfile)
+
+    /// 空ならすべて
+    var directories: [String] {
+        switch self {
+        case .all: []
+        case .profile(let profile): profile.directories
+        }
+    }
+}
+
 /// 起動したターミナル。テストでは fake に差し替える
 protocol ClaudeTerminal: AnyObject {
     func send(_ text: String)
@@ -41,6 +55,8 @@ final class ClaudePane {
     /// 再読み込みで新しくなる。次に起動するときに使う
     private(set) var detail: PRDetail
     let config: WorkspaceConfig?
+    /// 置き場所と一緒に選んだチェックアウトの設定。nil なら worktree を作るときに選んでもらう
+    let checkout: CheckoutChoice?
     private(set) var state: State
     /// 実行中に知らせたいこと (worktree を head に進められなかったなど)
     private(set) var notice: String?
@@ -68,10 +84,11 @@ final class ClaudePane {
     @ObservationIgnored private var updateTask: Task<Void, Never>?
 
     /// - Parameters:
+    ///   - checkout: worktree を作るときに使うチェックアウトの設定。nil なら作るときに選んでもらう
     ///   - environment: 子プロセスの環境変数。nil ならログインシェルのもの
     ///   - makeTerminal: プロセスを起動したターミナルを作る
     init(
-        ref: PRRef, detail: PRDetail, config: WorkspaceConfig?,
+        ref: PRRef, detail: PRDetail, config: WorkspaceConfig?, checkout: CheckoutChoice? = nil,
         runner: any CommandRunner = ProcessRunner(),
         sessions: ClaudeSessionStore,
         environment: [String: String]? = nil,
@@ -82,6 +99,7 @@ final class ClaudePane {
         self.ref = ref
         self.detail = detail
         self.config = config
+        self.checkout = checkout
         self.runner = runner
         self.sessions = sessions
         self.environment = environment
@@ -111,12 +129,17 @@ final class ClaudePane {
         await updateTask?.value
         guard isCurrent(mine) else { return }
 
+        var directories: [String] = []
         if !config.checkoutProfiles.isEmpty {
             do {
                 if try await !WorktreeManager(config: config, runner: runner).worktreeExists(ref) {
-                    // worktree をまだ作っていないので、どのディレクトリをチェックアウトするかを選んでもらう
-                    if isCurrent(mine) { state = .choosingProfile(config.checkoutProfiles) }
-                    return
+                    // worktree をまだ作っていないので、どのディレクトリをチェックアウトするかを決める
+                    guard let checkout else {
+                        if isCurrent(mine) { state = .choosingProfile(config.checkoutProfiles) }
+                        return
+                    }
+                    logChoice(checkout)
+                    directories = checkout.directories
                 }
             } catch {
                 if isCurrent(mine) { state = .failed(error.localizedDescription) }
@@ -124,25 +147,29 @@ final class ClaudePane {
             }
             guard isCurrent(mine) else { return }
         }
-        await prepareAndLaunch(config: config, directories: [], generation: mine)
+        await prepareAndLaunch(config: config, directories: directories, generation: mine)
     }
 
     /// 選んだチェックアウトの設定で worktree を作り、claude を起動する
-    /// - Parameter profile: nil ならすべてチェックアウトする
-    func chooseProfile(_ profile: WorkspaceConfig.CheckoutProfile?) async {
+    func chooseProfile(_ choice: CheckoutChoice) async {
         guard let config, case .choosingProfile = state, !isLocked else { return }
-        if let profile {
-            Log.worktree.info("checkout profile chosen ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) profile=\(profile.name, privacy: .public) directories=\(profile.directories.count, privacy: .public)")
-        } else {
-            Log.worktree.info("full checkout chosen ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public)")
-        }
+        logChoice(choice)
         generation += 1
         let mine = generation
         state = .preparing
         // begin() と同じく pane が持つタスクで行い、stop() で中断・stopAndWait() で待てるようにする
         startTask?.cancel()
-        startTask = Task { await prepareAndLaunch(config: config, directories: profile?.directories ?? [], generation: mine) }
+        startTask = Task { await prepareAndLaunch(config: config, directories: choice.directories, generation: mine) }
         await waitForStart()
+    }
+
+    private func logChoice(_ choice: CheckoutChoice) {
+        switch choice {
+        case .profile(let profile):
+            Log.worktree.info("checkout profile chosen ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) profile=\(profile.name, privacy: .public) directories=\(profile.directories.count, privacy: .public)")
+        case .all:
+            Log.worktree.info("full checkout chosen ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public)")
+        }
     }
 
     /// stop() や後から始まった起動に追い越されていないか

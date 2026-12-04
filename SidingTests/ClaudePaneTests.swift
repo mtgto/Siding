@@ -45,14 +45,14 @@ struct ClaudePaneTests {
         let runner: any CommandRunner
         let pane: ClaudePane
 
-        init(ref: PRRef, detail: PRDetail, config: WorkspaceConfig?, runner: any CommandRunner, sessions: ClaudeSessionStore) {
+        init(ref: PRRef, detail: PRDetail, config: WorkspaceConfig?, checkout: CheckoutChoice? = nil, runner: any CommandRunner, sessions: ClaudeSessionStore) {
             self.sessions = sessions
             self.runner = runner
             var terminals: (FakeTerminal) -> Void = { _ in }
             var clock: () -> Date = { Date() }
             var sleeper: () async -> Void = {}
             pane = ClaudePane(
-                ref: ref, detail: detail, config: config,
+                ref: ref, detail: detail, config: config, checkout: checkout,
                 runner: runner, sessions: sessions,
                 environment: ["PATH": "/usr/bin:/bin"],
                 now: { clock() },
@@ -69,8 +69,8 @@ struct ClaudePaneTests {
         }
     }
 
-    private func harness(config: WorkspaceConfig?, runner: any CommandRunner, sessions: ClaudeSessionStore? = nil) -> Harness {
-        Harness(ref: ref, detail: detail, config: config, runner: runner, sessions: sessions ?? makeSessions())
+    private func harness(config: WorkspaceConfig?, checkout: CheckoutChoice? = nil, runner: any CommandRunner, sessions: ClaudeSessionStore? = nil) -> Harness {
+        Harness(ref: ref, detail: detail, config: config, checkout: checkout, runner: runner, sessions: sessions ?? makeSessions())
     }
 
     private func harness(config: WorkspaceConfig?, stdout: String = "created\n", status: Int32 = 0, stderr: String = "", sessions: ClaudeSessionStore? = nil) -> Harness {
@@ -425,7 +425,7 @@ struct ClaudePaneTests {
         #expect(h.terminals.isEmpty)
         #expect(runner.calls.count == 1)
 
-        await h.pane.chooseProfile(profiles[0])
+        await h.pane.chooseProfile(.profile(profiles[0]))
         #expect(h.pane.state == .running)
         #expect(h.terminals.count == 1)
         #expect(h.pane.worktreeHeadSHA == String(repeating: "b", count: 40))
@@ -439,7 +439,24 @@ struct ClaudePaneTests {
         let runner = SequenceRunner(stdouts: ["missing\n", "created\n"])
         let h = harness(config: profileConfig, runner: runner)
         await h.pane.start()
-        await h.pane.chooseProfile(nil)
+        await h.pane.chooseProfile(.all)
+        #expect(h.pane.state == .running)
+        #expect(scriptArguments(try #require(runner.calls.last)) == prepareArguments(directories: []))
+    }
+
+    @Test func checkoutChosenWithLocationCreatesWithoutAsking() async throws {
+        let runner = SequenceRunner(stdouts: ["missing\n", "created\n"])
+        let h = harness(config: profileConfig, checkout: .profile(profiles[1]), runner: runner)
+        await h.pane.start()
+        #expect(h.pane.state == .running)
+        #expect(runner.calls.count == 2)
+        #expect(scriptArguments(try #require(runner.calls.last)) == prepareArguments(directories: ["docs"]))
+    }
+
+    @Test func checkoutChosenWithLocationIsIgnoredForExistingWorktree() async throws {
+        let runner = SequenceRunner(stdouts: ["exists\n", "up-to-date\n"])
+        let h = harness(config: profileConfig, checkout: .profile(profiles[1]), runner: runner)
+        await h.pane.start()
         #expect(h.pane.state == .running)
         #expect(scriptArguments(try #require(runner.calls.last)) == prepareArguments(directories: []))
     }
@@ -477,7 +494,7 @@ struct ClaudePaneTests {
         await h.pane.start()
         h.pane.stop()
         #expect(h.pane.state == .exited(nil))
-        await h.pane.chooseProfile(profiles[0])
+        await h.pane.chooseProfile(.profile(profiles[0]))
         #expect(h.pane.state == .exited(nil))
         #expect(h.terminals.isEmpty)
         #expect(runner.calls.count == 1)
@@ -487,7 +504,7 @@ struct ClaudePaneTests {
         let runner = LateGatedRunner(firstStdout: "missing\n")
         let h = harness(config: profileConfig, runner: runner)
         await h.pane.start()
-        let choosing = Task { await h.pane.chooseProfile(profiles[0]) }
+        let choosing = Task { await h.pane.chooseProfile(.profile(profiles[0])) }
         await runner.waitUntilGated()
         let returned = Flag()
         let waiter = Task {
