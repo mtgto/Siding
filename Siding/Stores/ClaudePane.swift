@@ -178,7 +178,8 @@ final class ClaudePane {
         let command = ClaudeLauncher.command(
             record: record,
             systemPrompt: ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config),
-            initialPrompt: ClaudeLauncher.initialPrompt(detail: detail)
+            initialPrompt: ClaudeLauncher.initialPrompt(detail: detail),
+            executable: config.claudeExecutable
         )
         let argv = ClaudeLauncher.terminalArgv(config: config, ref: ref, command: command)
         guard let name = argv.first, let executable = ProcessRunner.resolveExecutable(name, path: env["PATH"]) else {
@@ -186,7 +187,7 @@ final class ClaudePane {
             return
         }
 
-        Log.store.info("claude launched ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) resume=\(record.hasStarted, privacy: .public) model=\(ClaudeLauncher.modelArguments.last ?? "default", privacy: .public)")
+        Log.store.info("claude launched ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) resume=\(record.hasStarted, privacy: .public) executable=\(config.claudeExecutable, privacy: .public) model=\(ClaudeLauncher.modelArguments.last ?? "default", privacy: .public)")
         launchedWithResume = record.hasStarted
         launchedAt = now()
         terminal = makeTerminal(TerminalLaunch(executable: executable, args: Array(argv.dropFirst()), environment: env), self)
