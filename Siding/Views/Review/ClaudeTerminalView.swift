@@ -155,14 +155,45 @@ struct ClaudePaneView: View {
     }
 }
 
-/// 置き場所が複数あるリポジトリで、Claude をどこで起動するかを選ぶ。前回使った置き場所を既定のボタンにする。
-/// チェックアウトの設定がある置き場所は、ボタンの横の Picker で worktree を初めて作るときの設定も選んでおけるようにする
+/// 置き場所が複数あるリポジトリで、Claude をどこで起動するかを選ぶ。
+/// 置き場所は種類 (ローカル / Kubernetes / コンテナ) ごとに 1 つのボタンにまとめ、同じ種類が複数あればボタンの横の Picker でどれで起動するかを選ぶ。
+/// 前回使った置き場所の種類を既定のボタンにして、Picker でもその置き場所を選んでおく。
+/// チェックアウトの設定がある置き場所は、さらに横の Picker で worktree を初めて作るときの設定も選んでおけるようにする
 struct ClaudeLocationChooser: View {
+    /// 同じ種類の置き場所。1 つのボタンにまとめる
+    struct LocationGroup: Identifiable {
+        /// 置き場所の種類の名前
+        let id: String
+        /// 1 つ以上
+        var locations: [WorkspaceConfig]
+
+        /// 起動する置き場所。Picker で選んだもの、前回使ったもの、最初のものの順に探す
+        func location(selected: UUID?, lastUsed: UUID?) -> WorkspaceConfig {
+            locations.first { $0.id == selected } ?? locations.first { $0.id == lastUsed } ?? locations[0]
+        }
+    }
+
+    /// 置き場所を種類ごとにまとめる。種類も置き場所も最初に出てきた順に並べる
+    static func groups(_ locations: [WorkspaceConfig]) -> [LocationGroup] {
+        var groups: [LocationGroup] = []
+        for location in locations {
+            let kind = location.location.kindLabel
+            if let index = groups.firstIndex(where: { $0.id == kind }) {
+                groups[index].locations.append(location)
+            } else {
+                groups.append(LocationGroup(id: kind, locations: [location]))
+            }
+        }
+        return groups
+    }
+
     let locations: [WorkspaceConfig]
     let lastUsed: UUID?
     /// 設定のない置き場所では nil
     let choose: (WorkspaceConfig, CheckoutChoice?) -> Void
 
+    /// 種類ごとに Picker で選んだ置き場所
+    @State private var selectedLocations: [String: UUID] = [:]
     /// 置き場所ごとに Picker で選んだ設定。選んでいなければ最初の設定
     @State private var checkouts: [UUID: CheckoutChoice] = [:]
 
@@ -171,9 +202,13 @@ struct ClaudeLocationChooser: View {
             Text("Claude を起動する置き場所を選んでください")
                 .font(.headline)
             HStack(spacing: 16) {
-                ForEach(locations) { location in
+                ForEach(Self.groups(locations)) { group in
+                    let location = selection(in: group)
                     HStack(spacing: 4) {
-                        locationButton(location)
+                        locationButton(group, location)
+                        if group.locations.count > 1 {
+                            locationPicker(group)
+                        }
                         if !location.checkoutProfiles.isEmpty {
                             checkoutPicker(location)
                         }
@@ -189,18 +224,36 @@ struct ClaudeLocationChooser: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func selection(in group: LocationGroup) -> WorkspaceConfig {
+        group.location(selected: selectedLocations[group.id], lastUsed: lastUsed)
+    }
+
     @ViewBuilder
-    private func locationButton(_ location: WorkspaceConfig) -> some View {
-        let button = Button(location.name) { choose(location, checkout(for: location)) }
-        if location.id == lastUsed {
+    private func locationButton(_ group: LocationGroup, _ location: WorkspaceConfig) -> some View {
+        let button = Button(group.locations.count == 1 ? location.name : group.id) { choose(location, checkout(for: location)) }
+            .help(location.id == lastUsed ? "前回使った置き場所: \(location.location.summary)" : location.location.summary)
+        if group.locations.contains(where: { $0.id == lastUsed }) {
             button
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
-                .help("前回使った置き場所: \(location.location.summary)")
         } else {
             button
-                .help(location.location.summary)
         }
+    }
+
+    private func locationPicker(_ group: LocationGroup) -> some View {
+        Picker("置き場所", selection: Binding(
+            get: { selection(in: group).id },
+            set: { selectedLocations[group.id] = $0 }
+        )) {
+            ForEach(group.locations) { location in
+                Text(location.name)
+                    .tag(location.id)
+                    .help(location.location.summary)
+            }
+        }
+        .labelsHidden()
+        .fixedSize()
     }
 
     private func checkoutPicker(_ location: WorkspaceConfig) -> some View {
