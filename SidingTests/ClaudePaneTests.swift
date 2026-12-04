@@ -104,6 +104,15 @@ struct ClaudePaneTests {
         #expect(h.sessions.record(for: ref, location: config.id).hasStarted)
     }
 
+    @Test func configuredClaudePathIsLaunched() async throws {
+        var config = config
+        config.claudePath = "/home/me/.local/bin/claude"
+        let h = harness(config: config)
+        await h.pane.start()
+        let args = try #require(h.terminals.first?.launch.args)
+        #expect(args[4] == "/home/me/.local/bin/claude")
+    }
+
     @Test func secondStartResumes() async throws {
         let sessions = makeSessions()
         sessions.markStarted(ref, location: config.id)

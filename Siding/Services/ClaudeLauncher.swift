@@ -137,7 +137,7 @@ nonisolated enum ClaudeLauncher {
 
     /// 起動する claude の argv。初回は `--session-id` と依頼文、2 回目以降は `--resume` で同じ会話に戻る。
     /// シェルを通さずに位置パラメータとして渡すので、クォートしない
-    /// - Parameter executable: テストで `claude` の代わりに使うコマンド
+    /// - Parameter executable: 起動する claude のコマンド (設定のフルパスや、テストで代わりに使うコマンド)
     static func command(record: ClaudeSessionRecord, systemPrompt: String, initialPrompt: String?, executable: String = "claude") -> [String] {
         let id = record.sessionID.uuidString.lowercased()
         var words = [executable] + modelArguments

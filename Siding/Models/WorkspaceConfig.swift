@@ -54,12 +54,17 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
     var setupCommand: String?
     /// 1 つ以上あれば、worktree を初めて作るときにどれを使うか (またはすべてか) を選ぶ
     var checkoutProfiles: [CheckoutProfile]
+    /// claude の実行ファイルのフルパス。nil なら PATH から `claude` を探す
+    var claudePath: String?
+
+    /// 起動する claude のコマンド
+    var claudeExecutable: String { claudePath ?? "claude" }
 
     /// - Parameter name: 空なら置き場所の種類の名前 (ローカル / Kubernetes / カスタム)
     init(
         id: UUID = UUID(), name: String = "", repository: String, location: Location,
         repositoryPath: String, workRoot: String, setupCommand: String?,
-        checkoutProfiles: [CheckoutProfile] = []
+        checkoutProfiles: [CheckoutProfile] = [], claudePath: String? = nil
     ) {
         self.id = id
         self.name = name.isEmpty ? location.kindLabel : name
@@ -69,13 +74,14 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
         self.workRoot = workRoot
         self.setupCommand = setupCommand
         self.checkoutProfiles = checkoutProfiles
+        self.claudePath = claudePath
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, repository, location, repositoryPath, workRoot, setupCommand, checkoutProfiles
+        case id, name, repository, location, repositoryPath, workRoot, setupCommand, checkoutProfiles, claudePath
     }
 
-    /// id と name がなかったころ (置き場所がリポジトリごとに 1 つだった) や、チェックアウトの設定がなかったころの保存データも読む
+    /// id と name がなかったころ (置き場所がリポジトリごとに 1 つだった) や、チェックアウトの設定や claude のパスがなかったころの保存データも読む
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let location = try c.decode(Location.self, forKey: .location)
@@ -87,7 +93,8 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
             repositoryPath: try c.decode(String.self, forKey: .repositoryPath),
             workRoot: try c.decode(String.self, forKey: .workRoot),
             setupCommand: try c.decodeIfPresent(String.self, forKey: .setupCommand),
-            checkoutProfiles: try c.decodeIfPresent([CheckoutProfile].self, forKey: .checkoutProfiles) ?? []
+            checkoutProfiles: try c.decodeIfPresent([CheckoutProfile].self, forKey: .checkoutProfiles) ?? [],
+            claudePath: try c.decodeIfPresent(String.self, forKey: .claudePath)
         )
     }
 

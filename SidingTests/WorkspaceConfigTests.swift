@@ -110,6 +110,22 @@ struct WorkspaceConfigTests {
         let config = try #require(WorkspaceConfigStore(defaults: defaults).configs(for: "octo/app").first)
         #expect(config.checkoutProfiles.isEmpty)
         #expect(config.setupCommand == "pnpm install")
+        #expect(config.claudePath == nil)
+        #expect(config.claudeExecutable == "claude")
+    }
+
+    @Test func claudePathRoundTripsThroughStoreAndDraft() {
+        let defaults = makeDefaults()
+        let config = WorkspaceConfig(
+            repository: "a/b", location: .kubernetes(context: "c", namespace: "n", pod: "p", container: nil),
+            repositoryPath: "/app", workRoot: "/data", setupCommand: nil, claudePath: "/home/me/.local/bin/claude"
+        )
+        WorkspaceConfigStore(defaults: defaults).save(config)
+        #expect(WorkspaceConfigStore(defaults: defaults).config(id: config.id) == config)
+        #expect(WorkspaceConfigDraft(config).config == config)
+        var draft = WorkspaceConfigDraft(config)
+        draft.claudePath = "  "
+        #expect(draft.config?.claudePath == nil)
     }
 
     @Test func checkoutProfilesRoundTripThroughStoreAndDraft() {

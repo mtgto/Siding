@@ -108,6 +108,7 @@ struct WorkspaceConfigDraft: Identifiable {
     var repositoryPath = ""
     var workRoot = LiveStorage.localWorkRoot
     var setupCommand = ""
+    var claudePath = ""
     var checkoutProfiles: [CheckoutProfileDraft] = []
 
     init() {}
@@ -119,6 +120,7 @@ struct WorkspaceConfigDraft: Identifiable {
         repositoryPath = config.repositoryPath
         workRoot = config.workRoot
         setupCommand = config.setupCommand ?? ""
+        claudePath = config.claudePath ?? ""
         checkoutProfiles = config.checkoutProfiles.map(CheckoutProfileDraft.init)
         switch config.location {
         case .local:
@@ -163,11 +165,13 @@ struct WorkspaceConfigDraft: Identifiable {
         let profiles = checkoutProfiles.compactMap(\.profile)
         guard profiles.count == checkoutProfiles.count else { return nil }
         let setup = Self.trimmed(setupCommand)
+        let claude = Self.trimmed(claudePath)
         return WorkspaceConfig(
             id: id, name: Self.trimmed(name), repository: repository, location: location,
             repositoryPath: repositoryPath, workRoot: workRoot,
             setupCommand: setup.isEmpty ? nil : setup,
-            checkoutProfiles: profiles
+            checkoutProfiles: profiles,
+            claudePath: claude.isEmpty ? nil : claude
         )
     }
 }
@@ -255,11 +259,14 @@ private struct WorkspaceConfigEditor: View {
                               prompt: draft.kind == .local ? "" : "/data/siding", canChoose: draft.kind == .local)
                     TextField("初期化コマンド", text: $draft.setupCommand, prompt: Text("省略可 (例: pnpm install)"))
                         .font(.body.monospaced())
+                    TextField("claude のパス", text: $draft.claudePath, prompt: Text("省略すると PATH の claude"))
+                        .font(.body.monospaced())
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("リポジトリのパス: このリポジトリを git clone したディレクトリ。Siding はここから PR の head を fetch するだけで、チェックアウトは変えません。")
                         Text("作業ディレクトリ: Siding が PR ごとの worktree (作業ディレクトリ/owner/name/pr-番号/worktree) と指摘ファイルを作るディレクトリ。リポジトリの外を指定してください。")
                         Text("初期化コマンド: worktree を作った直後に、worktree の中で 1 回だけ実行します。")
+                        Text("claude のパス: claude が PATH にないときに、実行ファイルをフルパス (例: /home/you/.local/bin/claude) で指定します。~ は展開しません。")
                         Text(draft.kind == .local
                              ? "パスはどれも Mac 上のパスです。"
                              : "パスはどれもコンテナ (Pod) の中のパスです。作業ディレクトリは永続ボリュームの上を指定してください。")
