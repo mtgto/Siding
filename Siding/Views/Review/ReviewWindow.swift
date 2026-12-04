@@ -343,29 +343,22 @@ struct ReviewWindow: View {
     @ToolbarContentBuilder
     private func toolbar(_ session: ReviewSession) -> some ToolbarContent {
         ToolbarItemGroup {
-            Picker("差分の範囲", selection: Binding(get: { session.range }, set: { range in Task { await changeRange(range, in: session) } })) {
-                Text("PR 全体").tag(DiffRange.all)
-                // まだレビューしていないか、前回のレビューが最新の head なら出さない
-                if session.lastReviewedCommit != nil {
+            // まだレビューしていないか、前回のレビューが最新の head なら「PR 全体」しか選べないので出さない
+            if session.lastReviewedCommit != nil {
+                Picker("差分の範囲", selection: Binding(get: { session.range }, set: { range in Task { await changeRange(range, in: session) } })) {
+                    Text("PR 全体").tag(DiffRange.all)
                     Text("前回のレビューから").tag(DiffRange.sinceLastReview)
                 }
+                .help("差分の範囲 (前回のレビューから: 前回レビューしたコミット以降の変更だけを出す)")
             }
-            .help(session.lastReviewedCommit == nil
-                  ? "差分の範囲"
-                  : "差分の範囲 (前回のレビューから: 前回レビューしたコミット以降の変更だけを出す)")
 
-            Picker("表示", selection: $diffStyle) {
-                Text("統合").tag("unified")
-                Text("左右").tag("split")
+            ControlGroup("表示") {
+                Toggle("左右に並べる", systemImage: "rectangle.split.2x1",
+                       isOn: Binding(get: { diffStyle == "split" }, set: { diffStyle = $0 ? "split" : "unified" }))
+                    .help("変更前と変更後を左右に並べる (オフなら 1 列)")
+                Toggle("ファイル全体", systemImage: "arrow.up.and.down.text.horizontal", isOn: $expandAll)
+                    .help("差分の外の行もすべて表示する")
             }
-            .pickerStyle(.segmented)
-            .help("差分の表示方法 (統合: 1 列 / 左右: 変更前と変更後を並べる)")
-
-            Toggle("ファイル全体", systemImage: "arrow.up.and.down.text.horizontal", isOn: $expandAll)
-                .help("差分の外の行もすべて表示する")
-
-            Button("ファイルを開く", systemImage: "magnifyingglass") { isQuickOpenPresented = true }
-                .help("ファイル名で検索 (⌘P)")
 
             Button("再読み込み", systemImage: "arrow.clockwise") { Task { await load(session) } }
 
@@ -397,15 +390,6 @@ struct ReviewWindow: View {
                 .disabled(findingList == nil)
                 .help(findingList == nil ? submitUnavailableHelp : "pending review を送信する")
 
-            Menu("その他", systemImage: "ellipsis.circle") {
-                Button("worktree を削除…", role: .destructive) { isDeleteConfirmationPresented = true }
-                    .disabled(workspaceConfig == nil || isDeleting)
-            }
-            .help("その他の操作")
-
-            Toggle("指摘リスト", systemImage: "sidebar.trailing", isOn: $showsFindings)
-                .help("Claude の指摘のリストを表示する")
-
             ControlGroup("外部で開く") {
                 if showsVSCode {
                     Button("VS Code で開く", systemImage: "chevron.left.forwardslash.chevron.right") {
@@ -422,6 +406,16 @@ struct ReviewWindow: View {
                     }
                 }
             }
+
+            Menu("その他", systemImage: "ellipsis.circle") {
+                Button("worktree を削除…", role: .destructive) { isDeleteConfirmationPresented = true }
+                    .disabled(workspaceConfig == nil || isDeleting)
+            }
+            .help("その他の操作")
+
+            // 右の指摘リストを開閉するので右端に置く
+            Toggle("指摘リスト", systemImage: "sidebar.trailing", isOn: $showsFindings)
+                .help("Claude の指摘のリストを表示する")
         }
     }
 
