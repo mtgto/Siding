@@ -242,17 +242,21 @@ struct ClaudeLocationChooser: View {
     }
 
     private func locationPicker(_ group: LocationGroup) -> some View {
-        Picker("置き場所", selection: Binding(
-            get: { selection(in: group).id },
-            set: { selectedLocations[group.id] = $0 }
-        )) {
-            ForEach(group.locations) { location in
-                Text(location.name)
-                    .tag(location.id)
-                    .help(location.location.summary)
+        // メニューを開いたときだけ置き場所の説明を並べ、閉じているときは名前だけにする。
+        // Picker のポップアップボタンは一番長い項目の幅になるので、名前の幅で済む Menu の中に Picker を置く
+        Menu(selection(in: group).name) {
+            Picker("置き場所", selection: Binding(
+                get: { selection(in: group).id },
+                set: { selectedLocations[group.id] = $0 }
+            )) {
+                ForEach(group.locations) { location in
+                    Text("\(location.name) — \(location.location.summary)")
+                        .tag(location.id)
+                }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
         }
-        .labelsHidden()
         .fixedSize()
     }
 
