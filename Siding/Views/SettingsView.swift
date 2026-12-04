@@ -26,6 +26,7 @@ private struct GeneralSettingsView: View {
     @Environment(PullRequestStore.self) private var store
     @State private var token = ""
     @AppStorage(CommentFooter.key) private var commentFooter = ""
+    @AppStorage(VSCodeLauncher.commandKey) private var vscodeCommand = ""
 
     var body: some View {
         Form {
@@ -65,6 +66,17 @@ private struct GeneralSettingsView: View {
                 Text("コメントのフッター")
             } footer: {
                 Text("「指摘する」「返信する」で積むコメントの末尾に、空行を挟んで付けます。空なら付けません。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                TextField("コマンド", text: $vscodeCommand, prompt: Text("code"))
+                    .font(.body.monospaced())
+            } header: {
+                Text("VS Code")
+            } footer: {
+                Text("レビューウィンドウの「VS Code で開く」で、ローカルの worktree を開くときに実行します。空ならログインシェルの PATH の code を使います。PATH にないときは /usr/local/bin/code のようにフルパスで指定してください。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

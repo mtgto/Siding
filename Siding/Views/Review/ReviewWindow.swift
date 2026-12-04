@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 import WebKit
 
@@ -24,6 +25,7 @@ struct ReviewWindow: View {
     @AppStorage("ReviewDiffStyle") private var diffStyle = "unified"
     @AppStorage("ReviewExpandAll") private var expandAll = false
     @AppStorage("ReviewShowsFindings") private var showsFindings = true
+    @AppStorage(VSCodeLauncher.commandKey) private var vscodeCommand = ""
     /// 置き場所の指摘一覧。置き場所が決まるまでは nil
     @State private var findingList: FindingList?
     @State private var selectedFinding: String?
@@ -404,10 +406,44 @@ struct ReviewWindow: View {
             Toggle("指摘リスト", systemImage: "sidebar.trailing", isOn: $showsFindings)
                 .help("Claude の指摘のリストを表示する")
 
-            // Link をツールバーに置くとボタンの大きさにならずはみ出すので Button にする
-            if let url = session.detail?.htmlURL {
-                Button("ブラウザで開く", systemImage: "safari") { openURL(url) }
+            ControlGroup("外部で開く") {
+                if showsVSCode {
+                    Button("VS Code で開く", systemImage: "chevron.left.forwardslash.chevron.right") {
+                        if let config = workspaceConfig { Task { await openInVSCode(config) } }
+                    }
+                    .disabled(workspaceConfig == nil)
+                    .help(workspaceConfig == nil ? "置き場所を選ぶと、worktree を VS Code で開けます" : "worktree を VS Code で開く")
+                }
+                // Link をツールバーに置くとボタンの大きさにならずはみ出すので Button にする
+                if let url = session.detail?.htmlURL {
+                    Button("ブラウザで開く", systemImage: "safari") {
+                        Log.web.notice("opening the pull request in the default browser: \(url.absoluteString, privacy: .public)")
+                        openURL(url)
+                    }
+                }
             }
+        }
+    }
+
+    /// 「VS Code で開く」を出すか。Kubernetes やコンテナの worktree は Mac から開けないので、ローカルの置き場所を選んでいるか、選べるときだけ出す
+    private var showsVSCode: Bool {
+        if let workspaceConfig { return workspaceConfig.location == .local }
+        return locations.contains { $0.location == .local }
+    }
+
+    /// worktree を VS Code で開く。worktree はまだ作られていないことがある (Claude のセッションの準備で作る)
+    private func openInVSCode(_ config: WorkspaceConfig) async {
+        let path = config.worktreePath(ref)
+        guard FileManager.default.fileExists(atPath: path) else {
+            actionError = ("VS Code で開けませんでした", "worktree (\(path)) がまだありません。Claude のセッションの準備が終わると作られます。")
+            return
+        }
+        Log.review.info("opening the worktree in VS Code \(ref.repository, privacy: .public)#\(ref.number, privacy: .public) path=\(path, privacy: .public) command=\(vscodeCommand, privacy: .public)")
+        do {
+            try await VSCodeLauncher().open(path, command: vscodeCommand)
+        } catch {
+            Log.review.error("opening the worktree in VS Code failed \(ref.repository, privacy: .public)#\(ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            actionError = ("VS Code で開けませんでした", error.localizedDescription)
         }
     }
 
