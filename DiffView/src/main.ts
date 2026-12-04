@@ -29,7 +29,7 @@ function post(message: OutgoingMessage) {
 // 大きいファイルでもメインスレッドを止めないよう、シンタックスハイライトはワーカーで行う
 const workerManager = getOrCreateWorkerPoolSingleton({
   poolOptions: { workerFactory: () => new HighlightWorker() },
-  highlighterOptions: {},
+  highlighterOptions: { theme: 'monokai' },
 });
 
 const root = document.getElementById('root')!;
@@ -204,7 +204,6 @@ function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPa
     {
       diffStyle: options.diffStyle,
       expandUnchanged: options.expandAll,
-      themeType: 'system',
       hunkSeparators: 'line-info',
       renderHeaderFilenameSuffix: () => renderCopyPathButton(file.path),
       renderAnnotation(annotation) {
