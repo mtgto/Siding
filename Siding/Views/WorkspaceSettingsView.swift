@@ -223,7 +223,7 @@ private struct WorkspaceConfigEditor: View {
         VStack(spacing: 0) {
             Form {
                 TextField("リポジトリ", text: $draft.repository, prompt: Text("owner/name"))
-                TextField("名前", text: $draft.name, prompt: Text("省略すると種類の名前 (例: ローカル、Pod)"))
+                TextField("名前", text: $draft.name, prompt: Text("省略すると種類の名前 (Kubernetes は Pod 名)"))
                 Picker("置き場所", selection: $draft.kind) {
                     ForEach(WorkspaceConfigDraft.Kind.allCases) { Text($0.label).tag($0) }
                 }

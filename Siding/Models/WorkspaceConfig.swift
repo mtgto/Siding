@@ -60,14 +60,14 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
     /// 起動する claude のコマンド
     var claudeExecutable: String { claudePath ?? "claude" }
 
-    /// - Parameter name: 空なら置き場所の種類の名前 (ローカル / Kubernetes / カスタム)
+    /// - Parameter name: 空なら置き場所の既定の名前 (ローカル / Pod 名 / コンテナ)
     init(
         id: UUID = UUID(), name: String = "", repository: String, location: Location,
         repositoryPath: String, workRoot: String, setupCommand: String?,
         checkoutProfiles: [CheckoutProfile] = [], claudePath: String? = nil
     ) {
         self.id = id
-        self.name = name.isEmpty ? location.kindLabel : name
+        self.name = name.isEmpty ? location.defaultName : name
         self.repository = repository
         self.location = location
         self.repositoryPath = repositoryPath
@@ -131,7 +131,13 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
 }
 
 nonisolated extension WorkspaceConfig.Location {
-    /// 種類の名前。置き場所の名前の既定値
+    /// 置き場所の名前の既定値。Kubernetes は Pod ごとに分けて使うので Pod 名にする
+    var defaultName: String {
+        if case .kubernetes(_, _, let pod, _) = self { return pod }
+        return kindLabel
+    }
+
+    /// 種類の名前
     var kindLabel: String {
         switch self {
         case .local: "ローカル"
