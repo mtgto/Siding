@@ -390,24 +390,22 @@ struct ReviewWindow: View {
                 .disabled(findingList == nil)
                 .help(findingList == nil ? submitUnavailableHelp : "pending review を送信する")
 
-            ControlGroup("外部で開く") {
-                if showsVSCode {
-                    Button("VS Code で開く", systemImage: "chevron.left.forwardslash.chevron.right") {
-                        if let config = workspaceConfig { Task { await openInVSCode(config) } }
-                    }
-                    .disabled(workspaceConfig == nil)
-                    .help(workspaceConfig == nil ? "置き場所を選ぶと、worktree を VS Code で開けます" : "worktree を VS Code で開く")
-                }
-                // Link をツールバーに置くとボタンの大きさにならずはみ出すので Button にする
-                if let url = session.detail?.htmlURL {
-                    Button("ブラウザで開く", systemImage: "safari") {
-                        Log.web.notice("opening the pull request in the default browser: \(url.absoluteString, privacy: .public)")
-                        openURL(url)
-                    }
+            // Link をツールバーに置くとボタンの大きさにならずはみ出すので Button にする
+            if let url = session.detail?.htmlURL {
+                Button("ブラウザで開く", systemImage: "safari") {
+                    Log.web.notice("opening the pull request in the default browser: \(url.absoluteString, privacy: .public)")
+                    openURL(url)
                 }
             }
 
             Menu("その他", systemImage: "ellipsis.circle") {
+                if showsVSCode {
+                    // 置き場所が複数あってまだ選んでいなければ押せない
+                    Button("VS Code で開く", systemImage: "chevron.left.forwardslash.chevron.right") {
+                        if let config = workspaceConfig { Task { await openInVSCode(config) } }
+                    }
+                    .disabled(workspaceConfig == nil)
+                }
                 Button("worktree を削除…", role: .destructive) { isDeleteConfirmationPresented = true }
                     .disabled(workspaceConfig == nil || isDeleting)
             }

@@ -71,8 +71,6 @@ struct SidingApp: App {
             }
         }
         .defaultSize(width: 1400, height: 900)
-        // 差分を広く見せるため、ツールバーの高さを詰める
-        .windowToolbarStyle(.unifiedCompact)
         // PR を指定せずに開くと空のウィンドウになるので、ファイルメニューの「新規レビューウィンドウ」は出さない
         .commandsRemoved()
 
