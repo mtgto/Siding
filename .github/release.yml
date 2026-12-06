@@ -1,0 +1,6 @@
+# GitHub Releases の自動生成ノートの設定
+changelog:
+  exclude:
+    authors:
+      - dependabot
+      - dependabot[bot]
