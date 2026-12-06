@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 import WebKit
 
@@ -24,6 +25,7 @@ struct ReviewWindow: View {
     @AppStorage("ReviewDiffStyle") private var diffStyle = "unified"
     @AppStorage("ReviewExpandAll") private var expandAll = false
     @AppStorage("ReviewShowsFindings") private var showsFindings = true
+    @AppStorage(VSCodeLauncher.commandKey) private var vscodeCommand = ""
     /// 置き場所の指摘一覧。置き場所が決まるまでは nil
     @State private var findingList: FindingList?
     @State private var selectedFinding: String?
@@ -341,29 +343,22 @@ struct ReviewWindow: View {
     @ToolbarContentBuilder
     private func toolbar(_ session: ReviewSession) -> some ToolbarContent {
         ToolbarItemGroup {
-            Picker("差分の範囲", selection: Binding(get: { session.range }, set: { range in Task { await changeRange(range, in: session) } })) {
-                Text("PR 全体").tag(DiffRange.all)
-                // まだレビューしていないか、前回のレビューが最新の head なら出さない
-                if session.lastReviewedCommit != nil {
+            // まだレビューしていないか、前回のレビューが最新の head なら「PR 全体」しか選べないので出さない
+            if session.lastReviewedCommit != nil {
+                Picker("差分の範囲", selection: Binding(get: { session.range }, set: { range in Task { await changeRange(range, in: session) } })) {
+                    Text("PR 全体").tag(DiffRange.all)
                     Text("前回のレビューから").tag(DiffRange.sinceLastReview)
                 }
+                .help("差分の範囲 (前回のレビューから: 前回レビューしたコミット以降の変更だけを出す)")
             }
-            .help(session.lastReviewedCommit == nil
-                  ? "差分の範囲"
-                  : "差分の範囲 (前回のレビューから: 前回レビューしたコミット以降の変更だけを出す)")
 
-            Picker("表示", selection: $diffStyle) {
-                Text("統合").tag("unified")
-                Text("左右").tag("split")
+            ControlGroup("表示") {
+                Toggle("左右に並べる", systemImage: "rectangle.split.2x1",
+                       isOn: Binding(get: { diffStyle == "split" }, set: { diffStyle = $0 ? "split" : "unified" }))
+                    .help("変更前と変更後を左右に並べる (オフなら 1 列)")
+                Toggle("ファイル全体", systemImage: "arrow.up.and.down.text.horizontal", isOn: $expandAll)
+                    .help("差分の外の行もすべて表示する")
             }
-            .pickerStyle(.segmented)
-            .help("差分の表示方法 (統合: 1 列 / 左右: 変更前と変更後を並べる)")
-
-            Toggle("ファイル全体", systemImage: "arrow.up.and.down.text.horizontal", isOn: $expandAll)
-                .help("差分の外の行もすべて表示する")
-
-            Button("ファイルを開く", systemImage: "magnifyingglass") { isQuickOpenPresented = true }
-                .help("ファイル名で検索 (⌘P)")
 
             Button("再読み込み", systemImage: "arrow.clockwise") { Task { await load(session) } }
 
@@ -395,19 +390,52 @@ struct ReviewWindow: View {
                 .disabled(findingList == nil)
                 .help(findingList == nil ? submitUnavailableHelp : "pending review を送信する")
 
+            // Link をツールバーに置くとボタンの大きさにならずはみ出すので Button にする
+            if let url = session.detail?.htmlURL {
+                Button("ブラウザで開く", systemImage: "safari") {
+                    Log.web.notice("opening the pull request in the default browser: \(url.absoluteString, privacy: .public)")
+                    openURL(url)
+                }
+            }
+
             Menu("その他", systemImage: "ellipsis.circle") {
+                if showsVSCode {
+                    // 置き場所が複数あってまだ選んでいなければ押せない
+                    Button("VS Code で開く", systemImage: "chevron.left.forwardslash.chevron.right") {
+                        if let config = workspaceConfig { Task { await openInVSCode(config) } }
+                    }
+                    .disabled(workspaceConfig == nil)
+                }
                 Button("worktree を削除…", role: .destructive) { isDeleteConfirmationPresented = true }
                     .disabled(workspaceConfig == nil || isDeleting)
             }
             .help("その他の操作")
 
+            // 右の指摘リストを開閉するので右端に置く
             Toggle("指摘リスト", systemImage: "sidebar.trailing", isOn: $showsFindings)
                 .help("Claude の指摘のリストを表示する")
+        }
+    }
 
-            // Link をツールバーに置くとボタンの大きさにならずはみ出すので Button にする
-            if let url = session.detail?.htmlURL {
-                Button("ブラウザで開く", systemImage: "safari") { openURL(url) }
-            }
+    /// 「VS Code で開く」を出すか。Kubernetes やコンテナの worktree は Mac から開けないので、ローカルの置き場所を選んでいるか、選べるときだけ出す
+    private var showsVSCode: Bool {
+        if let workspaceConfig { return workspaceConfig.location == .local }
+        return locations.contains { $0.location == .local }
+    }
+
+    /// worktree を VS Code で開く。worktree はまだ作られていないことがある (Claude のセッションの準備で作る)
+    private func openInVSCode(_ config: WorkspaceConfig) async {
+        let path = config.worktreePath(ref)
+        guard FileManager.default.fileExists(atPath: path) else {
+            actionError = ("VS Code で開けませんでした", "worktree (\(path)) がまだありません。Claude のセッションの準備が終わると作られます。")
+            return
+        }
+        Log.review.info("opening the worktree in VS Code \(ref.repository, privacy: .public)#\(ref.number, privacy: .public) path=\(path, privacy: .public) command=\(vscodeCommand, privacy: .public)")
+        do {
+            try await VSCodeLauncher().open(path, command: vscodeCommand)
+        } catch {
+            Log.review.error("opening the worktree in VS Code failed \(ref.repository, privacy: .public)#\(ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            actionError = ("VS Code で開けませんでした", error.localizedDescription)
         }
     }
 
