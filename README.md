@@ -97,3 +97,17 @@ make release
 # 別の名前で保存してある場合
 make release NOTARY_PROFILE=<名前>
 ```
+
+## リリース
+
+タグは `v<セマンティックバージョン>`。変更履歴は GitHub Releases の自動生成ノートで代替する (Dependabot の PR は `.github/release.yml` で除外)。
+
+1. `Siding.xcodeproj/project.xcproj` の `MARKETING_VERSION` (アプリとテストの 2 箇所) を上げ、`CURRENT_PROJECT_VERSION` を 1 つ増やして main にコミット・push する
+2. main がきれいな状態で `make clean && make release` を実行し、`build/Siding-<version>.dmg` を作る
+3. タグを切ってリリースを作る
+
+```sh
+git tag -a v0.1.0 -m "v0.1.0"
+git push origin v0.1.0
+gh release create v0.1.0 build/Siding-0.1.0.dmg --verify-tag --generate-notes
+```
