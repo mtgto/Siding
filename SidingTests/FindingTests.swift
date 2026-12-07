@@ -200,4 +200,10 @@ struct FindingTests {
         #expect(result.problems.count == 1)
         #expect(result.problems[0].hasPrefix("総評: "))
     }
+
+    @Test func summaryMarkdownListsChecksAfterReason() {
+        let summary = ReviewSummary(verdict: .fixFirst, reason: "f1 を直せばよい", checks: ["動作確認", "ログ"], commit: "abc1234")
+        #expect(summary.markdown == "f1 を直せばよい\n\nマージ前に確かめること:\n- 動作確認\n- ログ")
+        #expect(ReviewSummary(verdict: .merge, reason: "問題なし", checks: [], commit: "abc1234").markdown == "問題なし")
+    }
 }

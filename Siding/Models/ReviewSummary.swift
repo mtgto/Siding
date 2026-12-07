@@ -14,4 +14,10 @@ nonisolated struct ReviewSummary: Codable, Equatable, Sendable {
     var checks: [String]
     /// 総評を書いた時点のコミット
     var commit: String
+
+    /// レビューの全体コメントに貼る Markdown (理由と、マージ前に確かめること)
+    var markdown: String {
+        guard !checks.isEmpty else { return reason }
+        return ([reason, "", "マージ前に確かめること:"] + checks.map { "- \($0)" }).joined(separator: "\n")
+    }
 }

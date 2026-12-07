@@ -37,11 +37,10 @@ struct SummaryCard: View {
                     Text("マージ前に確かめること:")
                         .font(.caption.weight(.semibold))
                         .padding(.top, 2)
-                    ForEach(Array(summary.checks.enumerated()), id: \.offset) { _, check in
-                        Text(verbatim: "・\(check)")
-                            .font(.caption)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    Text(verbatim: summary.checks.map { "・\($0)" }.joined(separator: "\n"))
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                 }
             } else {
                 Text("総評はまだありません")
