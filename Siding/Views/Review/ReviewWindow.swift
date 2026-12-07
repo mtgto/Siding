@@ -16,6 +16,8 @@ struct ReviewWindow: View {
     @State private var chosenLocation: UUID?
     /// 置き場所と一緒に選んだチェックアウトの設定
     @State private var chosenCheckout: CheckoutChoice?
+    /// 置き場所と一緒に選んだモデル
+    @State private var chosenModel = ClaudeModel.buildDefault
     @Environment(\.openURL) private var openURL
     @Environment(PullRequestStore.self) private var store
     @Environment(ReviewWorktreeStore.self) private var reviewWorktrees
@@ -104,10 +106,18 @@ struct ReviewWindow: View {
         locations.count > 1 && workspaceConfig == nil
     }
 
-    private func choose(_ location: WorkspaceConfig, checkout: CheckoutChoice?) {
+    private func choose(_ location: WorkspaceConfig, checkout: CheckoutChoice?, model: ClaudeModel) {
         chosenCheckout = checkout
+        chosenModel = model
         chosenLocation = location.id
         LiveStorage.claudeSessions.setLastLocation(location.id, for: ref)
+    }
+
+    /// 選んだ置き場所を忘れて、置き場所を選ぶ画面に戻る。置き場所が変わるのでペインは updateClaude で止まる
+    private func chooseLocationAgain() {
+        Log.store.info("choosing the claude location again ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public)")
+        chosenLocation = nil
+        showsClaude = true
     }
 
     /// 置き場所の設定があれば Claude のペインを作って起動する。設定が変わったら作り直す。
@@ -120,7 +130,7 @@ struct ReviewWindow: View {
             claude = nil
             return
         }
-        let pane = ClaudePane(ref: ref, detail: detail, config: config, checkout: chosenCheckout, sessions: LiveStorage.claudeSessions)
+        let pane = ClaudePane(ref: ref, detail: detail, config: config, checkout: chosenCheckout, model: chosenModel, sessions: LiveStorage.claudeSessions)
         claude = pane
         pane.begin()
     }
@@ -191,7 +201,8 @@ struct ReviewWindow: View {
                         ClaudeLocationChooser(
                             locations: locations,
                             lastUsed: LiveStorage.claudeSessions.lastLocation(for: ref),
-                            choose: { choose($0, checkout: $1) }
+                            sessionModel: { LiveStorage.claudeSessions.sessionModel(for: ref, location: $0.id) },
+                            choose: { choose($0, checkout: $1, model: $2) }
                         )
                         .ignoresSafeArea(.container, edges: .top)
                         .frame(minHeight: 120, idealHeight: 320)
@@ -363,15 +374,9 @@ struct ReviewWindow: View {
             Button("再読み込み", systemImage: "arrow.clockwise") { Task { await load(session) } }
 
             if locations.count > 1 {
-                Menu("置き場所", systemImage: "externaldrive.connected.to.line.below") {
-                    ForEach(locations) { location in
-                        Toggle(location.name, isOn: Binding(
-                            get: { workspaceConfig?.id == location.id },
-                            set: { if $0 { choose(location, checkout: nil) } }
-                        ))
-                    }
-                }
-                .help("Claude を起動する置き場所を切り替える (切り替えると、その置き場所のセッションで起動し直す)")
+                Button("置き場所を選び直す", systemImage: "externaldrive.connected.to.line.below") { chooseLocationAgain() }
+                    .disabled(needsLocationChoice || claude?.isLocked == true)
+                    .help("Claude を止めて、起動する置き場所とモデルを選び直す")
             }
 
             if locations.isEmpty {

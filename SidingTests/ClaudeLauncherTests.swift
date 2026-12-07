@@ -27,14 +27,21 @@ struct ClaudeLauncherTests {
 
     @Test func firstLaunchUsesSessionIDAndInitialPrompt() {
         let record = ClaudeSessionRecord(sessionID: sessionID, hasStarted: false)
-        let command = ClaudeLauncher.command(record: record, systemPrompt: "SYS", initialPrompt: "INIT")
-        #expect(command == ["claude"] + ClaudeLauncher.modelArguments + ["--session-id", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "--append-system-prompt", "SYS", "INIT"])
+        let command = ClaudeLauncher.command(record: record, model: .opus, systemPrompt: "SYS", initialPrompt: "INIT")
+        #expect(command == ["claude", "--model", "opus", "--session-id", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "--append-system-prompt", "SYS", "INIT"])
     }
 
     @Test func laterLaunchResumesWithoutInitialPrompt() {
         let record = ClaudeSessionRecord(sessionID: sessionID, hasStarted: true)
-        let command = ClaudeLauncher.command(record: record, systemPrompt: "SYS", initialPrompt: "INIT")
-        #expect(command == ["claude"] + ClaudeLauncher.modelArguments + ["--resume", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "--append-system-prompt", "SYS"])
+        let command = ClaudeLauncher.command(record: record, model: .opus, systemPrompt: "SYS", initialPrompt: "INIT")
+        #expect(command == ["claude", "--model", "opus", "--resume", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "--append-system-prompt", "SYS"])
+    }
+
+    @Test func userDefaultModelPassesNoModelArgument() {
+        // claude の設定のモデルを使うので --model を渡さない
+        let record = ClaudeSessionRecord(sessionID: sessionID, hasStarted: false)
+        let command = ClaudeLauncher.command(record: record, model: .userDefault, systemPrompt: "SYS", initialPrompt: "INIT")
+        #expect(command == ["claude", "--session-id", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "--append-system-prompt", "SYS", "INIT"])
     }
 
     @Test func systemPromptContainsFindingsPathAndNoPostRule() {
@@ -68,7 +75,7 @@ struct ClaudeLauncherTests {
         let initial = "it's 日本語\nの依頼"
         // claude の代わりに sh で、カレントディレクトリ・TERM と引数を 1 つずつ NUL 区切りで出す
         let command = ClaudeLauncher.command(
-            record: record, systemPrompt: system, initialPrompt: initial, executable: "/bin/sh")
+            record: record, model: .haiku, systemPrompt: system, initialPrompt: initial, executable: "/bin/sh")
         let printer = [#"pwd; printf '%s\0' "$TERM" "$@""#, "printer"]
         let argv = ClaudeLauncher.terminalArgv(config: config, ref: ref, command: [command[0], "-c"] + printer + command.dropFirst())
         let result = try await ProcessRunner(environment: ProcessInfo.processInfo.environment).run(argv)
@@ -78,7 +85,7 @@ struct ClaudeLauncherTests {
         let (pwd, rest) = (lines[0], lines[1])
         #expect(pwd == worktree)
         let args = rest.split(separator: "\0", omittingEmptySubsequences: false).dropLast().map(String.init)
-        #expect(args == ["xterm-256color"] + ClaudeLauncher.modelArguments + ["--session-id", sessionID.uuidString.lowercased(), "--append-system-prompt", system, initial])
+        #expect(args == ["xterm-256color", "--model", "haiku", "--session-id", sessionID.uuidString.lowercased(), "--append-system-prompt", system, initial])
     }
 
     private func finding(line: Int? = 42, commit: String? = "abcdef1234567", title: String = "N+1 クエリ") -> Finding {
@@ -280,9 +287,9 @@ struct ClaudeLauncherTests {
         let first = store.record(for: ref, location: local)
         #expect(!first.hasStarted)
         #expect(store.record(for: ref, location: local) == first)
-        store.markStarted(ref, location: local)
+        store.markStarted(ref, location: local, model: .opus)
         let reloaded = ClaudeSessionStore(defaults: defaults).record(for: ref, location: local)
-        #expect(reloaded == ClaudeSessionRecord(sessionID: first.sessionID, hasStarted: true))
+        #expect(reloaded == ClaudeSessionRecord(sessionID: first.sessionID, hasStarted: true, model: .opus))
         // 別の PR は別のセッション
         #expect(store.record(for: PRRef(owner: "octo", name: "app", number: 13), location: local).sessionID != first.sessionID)
     }
@@ -291,7 +298,7 @@ struct ClaudeLauncherTests {
         // セッションはそれを作った側の ~/.claude にしかないので、置き場所ごとに分ける
         let store = ClaudeSessionStore(defaults: makeDefaults())
         let pod = UUID()
-        store.markStarted(ref, location: local)
+        store.markStarted(ref, location: local, model: .buildDefault)
         let podRecord = store.record(for: ref, location: pod)
         #expect(!podRecord.hasStarted)
         #expect(podRecord.sessionID != store.record(for: ref, location: local).sessionID)
@@ -310,10 +317,48 @@ struct ClaudeLauncherTests {
         let defaults = makeDefaults()
         let store = ClaudeSessionStore(defaults: defaults)
         let first = store.record(for: ref, location: local)
-        store.markStarted(ref, location: local)
+        store.markStarted(ref, location: local, model: .buildDefault)
         store.reset(ref, location: local)
         let after = ClaudeSessionStore(defaults: defaults).record(for: ref, location: local)
         #expect(after.sessionID != first.sessionID)
         #expect(!after.hasStarted)
+    }
+
+    @Test func sessionModelIsTheModelTheSessionStartedWith() {
+        let defaults = makeDefaults()
+        let store = ClaudeSessionStore(defaults: defaults)
+        #expect(store.sessionModel(for: ref, location: local) == nil)
+        // 置き場所を選ぶ前に読むので、読むだけでは記録を作らない
+        #expect(defaults.data(forKey: "ClaudeSessions") == nil)
+        _ = store.record(for: ref, location: local)
+        #expect(store.sessionModel(for: ref, location: local) == nil)
+
+        store.markStarted(ref, location: local, model: .fable)
+        // 2 回目の起動で別のモデルを渡しても、最初のモデルのまま
+        store.markStarted(ref, location: local, model: .haiku)
+        #expect(ClaudeSessionStore(defaults: defaults).sessionModel(for: ref, location: local) == .fable)
+    }
+
+    @Test func resetKeepsModel() {
+        // 「新しいセッションで開始」ではモデルを選ばないので、前のセッションのモデルで始める
+        let defaults = makeDefaults()
+        let store = ClaudeSessionStore(defaults: defaults)
+        store.markStarted(ref, location: local, model: .opus)
+        store.reset(ref, location: local)
+        let reloaded = ClaudeSessionStore(defaults: defaults)
+        #expect(reloaded.record(for: ref, location: local).model == .opus)
+        #expect(reloaded.sessionModel(for: ref, location: local) == .opus)
+    }
+
+    @Test func recordWithoutModelFromOlderVersionStartedWithBuildDefault() {
+        // モデルを記録する前のバージョンが書いた記録
+        let defaults = makeDefaults()
+        let json = #"{"octo/app#12@\#(local.uuidString)": {"sessionID": "\#(sessionID.uuidString)", "hasStarted": true}}"#
+        defaults.set(Data(json.utf8), forKey: "ClaudeSessions")
+        let store = ClaudeSessionStore(defaults: defaults)
+        #expect(store.record(for: ref, location: local) == ClaudeSessionRecord(sessionID: sessionID, hasStarted: true, model: nil))
+        #expect(store.sessionModel(for: ref, location: local) == .buildDefault)
+        store.reset(ref, location: local)
+        #expect(store.sessionModel(for: ref, location: local) == .buildDefault)
     }
 }
