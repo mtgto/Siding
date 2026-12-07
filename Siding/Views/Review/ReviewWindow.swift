@@ -399,6 +399,9 @@ struct ReviewWindow: View {
             }
 
             Menu("その他", systemImage: "ellipsis.circle") {
+                if let url = session.detail?.htmlURL {
+                    Button("URLをコピー", systemImage: "doc.on.doc") { NSPasteboard.general.copyURL(url) }
+                }
                 if showsVSCode {
                     // 置き場所が複数あってまだ選んでいなければ押せない
                     Button("VS Code で開く", systemImage: "chevron.left.forwardslash.chevron.right") {

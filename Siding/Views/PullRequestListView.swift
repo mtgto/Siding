@@ -68,16 +68,7 @@ struct PullRequestListView: View {
                 } else {
                     Button("アーカイブ (E)", systemImage: "archivebox") { store.archive(pr) }
                 }
-                Button("URLをコピー", systemImage: "doc.on.doc") {
-                    let pasteboard = NSPasteboard.general
-                    pasteboard.clearContents()
-                    // NSURL を writeObjects すると public.url しか入らず、ターミナルや Slack に貼れない。
-                    // 同じアイテムに文字列としても入れておく。
-                    let item = NSPasteboardItem()
-                    item.setString(pr.url.absoluteString, forType: .URL)
-                    item.setString(pr.url.absoluteString, forType: .string)
-                    pasteboard.writeObjects([item])
-                }
+                Button("URLをコピー", systemImage: "doc.on.doc") { NSPasteboard.general.copyURL(pr.url) }
             }
         } primaryAction: { ids in
             if let pr = pullRequest(for: ids) { openReview(pr) }
