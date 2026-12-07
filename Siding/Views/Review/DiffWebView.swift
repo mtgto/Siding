@@ -145,6 +145,17 @@ extension NSPasteboard {
         setString(string, forType: .string)
         Log.review.notice("copied to the clipboard: \(string, privacy: .public)")
     }
+
+    func copyURL(_ url: URL) {
+        clearContents()
+        // NSURL を writeObjects すると public.url しか入らず、ターミナルや Slack に貼れない。
+        // 同じアイテムに文字列としても入れておく。
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .URL)
+        item.setString(url.absoluteString, forType: .string)
+        writeObjects([item])
+        Log.review.notice("copied to the clipboard: \(url.absoluteString, privacy: .public)")
+    }
 }
 
 /// バンドルした差分ビュー (Siding/DiffViewDist の index.html と diffview.js) を `siding-diff://app/<ファイル名>` で配る。

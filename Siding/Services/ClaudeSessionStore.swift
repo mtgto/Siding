@@ -7,6 +7,14 @@ nonisolated struct ClaudeSessionRecord: Codable, Equatable, Sendable {
     let sessionID: UUID
     /// 一度でも起動したか。起動済みなら `--resume` で戻る
     var hasStarted: Bool
+    /// 最初に起動したときのモデル。新しいセッションにしても引き継ぐ。nil はまだ起動していないか、モデルを記録するようになる前に起動した記録
+    var model: ClaudeModel? = nil
+
+    /// このセッションで使うモデル。まだ起動していなければ nil (選んだモデルで起動する)。
+    /// モデルを記録する前に起動したセッションは、当時の既定のモデルで起動していたとみなす
+    var sessionModel: ClaudeModel? {
+        model ?? (hasStarted ? .buildDefault : nil)
+    }
 }
 
 /// PR と置き場所ごとのセッションの記録。UserDefaults の `ClaudeSessions` (キーは `owner/name#number@<置き場所の id>`) に JSON で保存する。
@@ -42,17 +50,24 @@ final class ClaudeSessionStore {
         return record
     }
 
-    func markStarted(_ ref: PRRef, location: UUID) {
+    /// 置き場所のセッションで使うモデル。記録を作らずに読む (置き場所を選ぶ前に出すため)
+    func sessionModel(for ref: PRRef, location: UUID) -> ClaudeModel? {
+        records[Self.key(ref, location)]?.sessionModel
+    }
+
+    func markStarted(_ ref: PRRef, location: UUID, model: ClaudeModel) {
         var record = record(for: ref, location: location)
         guard !record.hasStarted else { return }
         record.hasStarted = true
+        record.model = model
         records[Self.key(ref, location)] = record
         persist()
     }
 
-    /// 新しいセッションにする (`--resume` でセッションが見つからなかったとき用)
+    /// 新しいセッションにする (`--resume` でセッションが見つからなかったとき用)。モデルは前のセッションのものを引き継ぐ
     func reset(_ ref: PRRef, location: UUID) {
-        records[Self.key(ref, location)] = ClaudeSessionRecord(sessionID: UUID(), hasStarted: false)
+        let model = records[Self.key(ref, location)]?.sessionModel
+        records[Self.key(ref, location)] = ClaudeSessionRecord(sessionID: UUID(), hasStarted: false, model: model)
         persist()
     }
 

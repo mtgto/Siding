@@ -13,14 +13,14 @@ struct ClaudeLocationChooserTests {
         repositoryPath: "/app", workRoot: "/w", setupCommand: nil
     )
 
-    @Test func groupsLocationsByKindInFirstAppearanceOrder() {
+    @Test func groupsLocationsByKindLocalFirst() {
         let groups = ClaudeLocationChooser.groups([web, local, api])
-        #expect(groups.map(\.id) == ["Kubernetes", "ローカル"])
-        #expect(groups.map { $0.locations.map(\.id) } == [[web.id, api.id], [local.id]])
+        #expect(groups.map(\.id) == ["ローカル", "Kubernetes"])
+        #expect(groups.map { $0.locations.map(\.id) } == [[local.id], [web.id, api.id]])
     }
 
     @Test func picksSelectedThenLastUsedThenFirstLocation() {
-        let kubernetes = ClaudeLocationChooser.groups([web, local, api])[0]
+        let kubernetes = ClaudeLocationChooser.groups([web, local, api])[1]
         #expect(kubernetes.location(selected: nil, lastUsed: api.id).id == api.id)
         #expect(kubernetes.location(selected: nil, lastUsed: local.id).id == web.id)
         #expect(kubernetes.location(selected: nil, lastUsed: nil).id == web.id)

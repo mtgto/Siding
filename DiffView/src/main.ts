@@ -205,6 +205,7 @@ function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPa
       diffStyle: options.diffStyle,
       expandUnchanged: options.expandAll,
       hunkSeparators: 'line-info',
+      stickyHeader: true,
       renderHeaderFilenameSuffix: () => renderCopyPathButton(file.path),
       renderAnnotation(annotation) {
         const metadata = annotation.metadata;

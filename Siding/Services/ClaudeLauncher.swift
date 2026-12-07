@@ -1,5 +1,35 @@
 import Foundation
 
+/// claude を起動するときのモデル
+nonisolated enum ClaudeModel: String, Codable, CaseIterable, Sendable {
+    /// `--model` を渡さず、利用者の claude の設定に従う
+    case userDefault = "default"
+    case fable, opus, haiku
+
+    /// 選ばなかったときのモデル。Xcode からのデバッグ実行では PR を開くたびにレビューが走るので安い Haiku にし、
+    /// リリースビルドでは何も渡さず利用者の claude の設定に従う
+    #if DEBUG
+    static let buildDefault = ClaudeModel.haiku
+    #else
+    static let buildDefault = ClaudeModel.userDefault
+    #endif
+
+    /// claude に渡す引数。fable / opus / haiku は claude の `--model` が受け付ける別名
+    var arguments: [String] {
+        self == .userDefault ? [] : ["--model", rawValue]
+    }
+
+    /// 画面に出す名前
+    var label: String {
+        switch self {
+        case .userDefault: "claude の設定"
+        case .fable: "Fable"
+        case .opus: "Opus"
+        case .haiku: "Haiku"
+        }
+    }
+}
+
 /// PR 専用の Claude Code セッションの起動コマンドを組み立てる
 nonisolated enum ClaudeLauncher {
     /// `--append-system-prompt` で渡す Siding 用の指示。
@@ -127,20 +157,12 @@ nonisolated enum ClaudeLauncher {
         oneLine("指摘ファイル \(path) を Siding が読めませんでした (\(problems.joined(separator: "、")))。追加の指示の形式どおりに書き直して")
     }
 
-    /// モデルを選ぶ引数。Xcode からのデバッグ実行では PR を開くたびにレビューが走るので安い Haiku にし、
-    /// リリースビルドでは何も渡さず利用者の claude の設定に従う
-    #if DEBUG
-    static let modelArguments = ["--model", "haiku"]
-    #else
-    static let modelArguments: [String] = []
-    #endif
-
     /// 起動する claude の argv。初回は `--session-id` と依頼文、2 回目以降は `--resume` で同じ会話に戻る。
     /// シェルを通さずに位置パラメータとして渡すので、クォートしない
     /// - Parameter executable: 起動する claude のコマンド (設定のフルパスや、テストで代わりに使うコマンド)
-    static func command(record: ClaudeSessionRecord, systemPrompt: String, initialPrompt: String?, executable: String = "claude") -> [String] {
+    static func command(record: ClaudeSessionRecord, model: ClaudeModel, systemPrompt: String, initialPrompt: String?, executable: String = "claude") -> [String] {
         let id = record.sessionID.uuidString.lowercased()
-        var words = [executable] + modelArguments
+        var words = [executable] + model.arguments
         words += record.hasStarted ? ["--resume", id] : ["--session-id", id]
         words += ["--append-system-prompt", systemPrompt]
         if !record.hasStarted, let initialPrompt {

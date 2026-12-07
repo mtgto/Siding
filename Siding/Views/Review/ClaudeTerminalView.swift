@@ -156,11 +156,12 @@ struct ClaudePaneView: View {
 }
 
 /// 置き場所が複数あるリポジトリで、Claude をどこで起動するかを選ぶ。
-/// 置き場所は種類 (ローカル / Kubernetes / コンテナ) ごとに 1 つのボタンにまとめ、同じ種類が複数あればボタンの横の Picker でどれで起動するかを選ぶ。
-/// 前回使った置き場所の種類を既定のボタンにして、Picker でもその置き場所を選んでおく。
-/// チェックアウトの設定がある置き場所は、さらに横の Picker で worktree を初めて作るときの設定も選んでおけるようにする
+/// 置き場所は種類 (ローカル / Kubernetes / コンテナ) ごとに 1 行にまとめ、行の右端の「開く」で起動する。同じ種類が複数あれば行の Picker でどれで起動するかを選ぶ。
+/// 前回使った置き場所の種類の「開く」を既定のボタンにして、Picker でもその置き場所を選んでおく。
+/// チェックアウトの設定がある置き場所は、行の Picker で worktree を初めて作るときの設定も選んでおけるようにする。
+/// モデルは置き場所ごとに行の Picker で選ぶ。すでにセッションがある置き場所はそのセッションを始めたときのモデルで再開するので、そのモデルを出して選べなくする
 struct ClaudeLocationChooser: View {
-    /// 同じ種類の置き場所。1 つのボタンにまとめる
+    /// 同じ種類の置き場所。1 行にまとめる
     struct LocationGroup: Identifiable {
         /// 置き場所の種類の名前
         let id: String
@@ -173,7 +174,7 @@ struct ClaudeLocationChooser: View {
         }
     }
 
-    /// 置き場所を種類ごとにまとめる。種類も置き場所も最初に出てきた順に並べる
+    /// 置き場所を種類ごとにまとめる。種類はよく使う順 (ローカル・Kubernetes・コンテナ)、同じ種類の置き場所は渡された順に並べる
     static func groups(_ locations: [WorkspaceConfig]) -> [LocationGroup] {
         var groups: [LocationGroup] = []
         for location in locations {
@@ -184,37 +185,57 @@ struct ClaudeLocationChooser: View {
                 groups.append(LocationGroup(id: kind, locations: [location]))
             }
         }
-        return groups
+        return groups.sorted { rank($0.locations[0].location) < rank($1.locations[0].location) }
+    }
+
+    private static func rank(_ location: WorkspaceConfig.Location) -> Int {
+        switch location {
+        case .local: 0
+        case .kubernetes: 1
+        case .container: 2
+        }
     }
 
     let locations: [WorkspaceConfig]
     let lastUsed: UUID?
-    /// 設定のない置き場所では nil
-    let choose: (WorkspaceConfig, CheckoutChoice?) -> Void
+    /// 置き場所のセッションのモデル。セッションがまだなければ nil
+    let sessionModel: (WorkspaceConfig) -> ClaudeModel?
+    /// チェックアウトの設定は、設定のない置き場所では nil
+    let choose: (WorkspaceConfig, CheckoutChoice?, ClaudeModel) -> Void
 
     /// 種類ごとに Picker で選んだ置き場所
     @State private var selectedLocations: [String: UUID] = [:]
     /// 置き場所ごとに Picker で選んだ設定。選んでいなければ最初の設定
     @State private var checkouts: [UUID: CheckoutChoice] = [:]
+    /// 置き場所ごとに Picker で選んだモデル。選んでいなければビルドの既定
+    @State private var models: [UUID: ClaudeModel] = [:]
 
     var body: some View {
         VStack(spacing: 12) {
             Text("Claude を起動する置き場所を選んでください")
                 .font(.headline)
-            HStack(spacing: 16) {
+            // 種類ごとに 1 行。左から名前・設定を並べ、右端の「開く」で起動する
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
                 ForEach(Self.groups(locations)) { group in
                     let location = selection(in: group)
-                    HStack(spacing: 4) {
-                        locationButton(group, location)
-                        if group.locations.count > 1 {
-                            locationPicker(group)
+                    GridRow {
+                        Text(group.locations.count == 1 ? location.name : group.id)
+                            .help(location.location.summary)
+                        modelPicker(location)
+                        // 行によってない Picker があるので、列を分けずに左に詰める
+                        HStack(spacing: 8) {
+                            if group.locations.count > 1 {
+                                locationPicker(group)
+                            }
+                            if !location.checkoutProfiles.isEmpty {
+                                checkoutPicker(location)
+                            }
                         }
-                        if !location.checkoutProfiles.isEmpty {
-                            checkoutPicker(location)
-                        }
+                        openButton(group, location)
                     }
                 }
             }
+            .fixedSize()
             if locations.contains(where: { !$0.checkoutProfiles.isEmpty }) {
                 Text("worktree がすでにあれば、チェックアウトの設定は使わずにそのまま開きます")
                     .font(.caption)
@@ -229,8 +250,8 @@ struct ClaudeLocationChooser: View {
     }
 
     @ViewBuilder
-    private func locationButton(_ group: LocationGroup, _ location: WorkspaceConfig) -> some View {
-        let button = Button(group.locations.count == 1 ? location.name : group.id) { choose(location, checkout(for: location)) }
+    private func openButton(_ group: LocationGroup, _ location: WorkspaceConfig) -> some View {
+        let button = Button("開く") { choose(location, checkout(for: location), model(for: location)) }
             .help(location.id == lastUsed ? "前回使った置き場所: \(location.location.summary)" : location.location.summary)
         if group.locations.contains(where: { $0.id == lastUsed }) {
             button
@@ -273,6 +294,27 @@ struct ClaudeLocationChooser: View {
         .labelsHidden()
         .fixedSize()
         .help("worktree を初めて作るときにチェックアウトするディレクトリ")
+    }
+
+    private func modelPicker(_ location: WorkspaceConfig) -> some View {
+        let started = sessionModel(location)
+        return Picker("モデル", selection: Binding(
+            get: { model(for: location) },
+            set: { models[location.id] = $0 }
+        )) {
+            ForEach(ClaudeModel.allCases, id: \.self) { model in
+                Text(model.label).tag(model)
+            }
+        }
+        .labelsHidden()
+        .fixedSize()
+        .disabled(started != nil)
+        .help(started.map { "セッションを始めたときのモデル (\($0.label)) で再開します" } ?? "新しいセッションを起動するときのモデル")
+    }
+
+    /// セッションがあればそのモデル、なければ Picker で選んだモデル
+    private func model(for location: WorkspaceConfig) -> ClaudeModel {
+        sessionModel(location) ?? models[location.id] ?? .buildDefault
     }
 
     private func checkout(for location: WorkspaceConfig) -> CheckoutChoice? {

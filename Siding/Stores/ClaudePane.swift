@@ -57,6 +57,8 @@ final class ClaudePane {
     let config: WorkspaceConfig?
     /// 置き場所と一緒に選んだチェックアウトの設定。nil なら worktree を作るときに選んでもらう
     let checkout: CheckoutChoice?
+    /// 置き場所と一緒に選んだモデル。この置き場所のセッションをまだ起動していないときだけ使う
+    let model: ClaudeModel
     private(set) var state: State
     /// 実行中に知らせたいこと (worktree を head に進められなかったなど)
     private(set) var notice: String?
@@ -85,10 +87,12 @@ final class ClaudePane {
 
     /// - Parameters:
     ///   - checkout: worktree を作るときに使うチェックアウトの設定。nil なら作るときに選んでもらう
+    ///   - model: 新しいセッションを起動するときのモデル。起動したことのあるセッションは、最初に起動したときのモデルで再開する
     ///   - environment: 子プロセスの環境変数。nil ならログインシェルのもの
     ///   - makeTerminal: プロセスを起動したターミナルを作る
     init(
         ref: PRRef, detail: PRDetail, config: WorkspaceConfig?, checkout: CheckoutChoice? = nil,
+        model: ClaudeModel = .buildDefault,
         runner: any CommandRunner = ProcessRunner(),
         sessions: ClaudeSessionStore,
         environment: [String: String]? = nil,
@@ -100,6 +104,7 @@ final class ClaudePane {
         self.detail = detail
         self.config = config
         self.checkout = checkout
+        self.model = model
         self.runner = runner
         self.sessions = sessions
         self.environment = environment
@@ -202,8 +207,10 @@ final class ClaudePane {
         env["LANG"] = env["LANG"] ?? "ja_JP.UTF-8"
 
         let record = sessions.record(for: ref, location: config.id)
+        let model = record.sessionModel ?? self.model
         let command = ClaudeLauncher.command(
             record: record,
+            model: model,
             systemPrompt: ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config),
             initialPrompt: ClaudeLauncher.initialPrompt(detail: detail),
             executable: config.claudeExecutable
@@ -214,11 +221,11 @@ final class ClaudePane {
             return
         }
 
-        Log.store.info("claude launched ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) resume=\(record.hasStarted, privacy: .public) executable=\(config.claudeExecutable, privacy: .public) model=\(ClaudeLauncher.modelArguments.last ?? "default", privacy: .public)")
+        Log.store.info("claude launched ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) resume=\(record.hasStarted, privacy: .public) executable=\(config.claudeExecutable, privacy: .public) model=\(model.rawValue, privacy: .public)")
         launchedWithResume = record.hasStarted
         launchedAt = now()
         terminal = makeTerminal(TerminalLaunch(executable: executable, args: Array(argv.dropFirst()), environment: env), self)
-        sessions.markStarted(ref, location: config.id)
+        sessions.markStarted(ref, location: config.id, model: model)
         state = .running
     }
 

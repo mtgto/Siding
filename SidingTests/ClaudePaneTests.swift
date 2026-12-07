@@ -45,14 +45,14 @@ struct ClaudePaneTests {
         let runner: any CommandRunner
         let pane: ClaudePane
 
-        init(ref: PRRef, detail: PRDetail, config: WorkspaceConfig?, checkout: CheckoutChoice? = nil, runner: any CommandRunner, sessions: ClaudeSessionStore) {
+        init(ref: PRRef, detail: PRDetail, config: WorkspaceConfig?, checkout: CheckoutChoice? = nil, model: ClaudeModel = .buildDefault, runner: any CommandRunner, sessions: ClaudeSessionStore) {
             self.sessions = sessions
             self.runner = runner
             var terminals: (FakeTerminal) -> Void = { _ in }
             var clock: () -> Date = { Date() }
             var sleeper: () async -> Void = {}
             pane = ClaudePane(
-                ref: ref, detail: detail, config: config, checkout: checkout,
+                ref: ref, detail: detail, config: config, checkout: checkout, model: model,
                 runner: runner, sessions: sessions,
                 environment: ["PATH": "/usr/bin:/bin"],
                 now: { clock() },
@@ -73,9 +73,9 @@ struct ClaudePaneTests {
         Harness(ref: ref, detail: detail, config: config, checkout: checkout, runner: runner, sessions: sessions ?? makeSessions())
     }
 
-    private func harness(config: WorkspaceConfig?, stdout: String = "created\n", status: Int32 = 0, stderr: String = "", sessions: ClaudeSessionStore? = nil) -> Harness {
+    private func harness(config: WorkspaceConfig?, model: ClaudeModel = .buildDefault, stdout: String = "created\n", status: Int32 = 0, stderr: String = "", sessions: ClaudeSessionStore? = nil) -> Harness {
         Harness(
-            ref: ref, detail: detail, config: config,
+            ref: ref, detail: detail, config: config, model: model,
             runner: FakeRunner(stdout: stdout, status: status, stderr: stderr),
             sessions: sessions ?? makeSessions()
         )
@@ -89,19 +89,32 @@ struct ClaudePaneTests {
     }
 
     @Test func firstStartPreparesWorktreeAndLaunchesNewSession() async throws {
-        let h = harness(config: config)
+        let h = harness(config: config, model: .opus)
         await h.pane.start()
         #expect(h.pane.state == .running)
         let launch = try #require(h.terminals.first?.launch)
         #expect(launch.executable == "/bin/sh")
-        let model = ClaudeLauncher.modelArguments
-        try #require(launch.args.count == 10 + model.count)
+        try #require(launch.args.count == 12)
         #expect(Array(launch.args.prefix(5)) == ["-lc", ClaudeLauncher.terminalScript, "sh", "/w/octo/app/pr-12/worktree", "claude"])
-        #expect(Array(launch.args[5...(5 + model.count)]) == model + ["--session-id"])
+        #expect(Array(launch.args[5...7]) == ["--model", "opus", "--session-id"])
         #expect(try #require(launch.args.last).hasPrefix("https://github.com/octo/app/pull/12 をレビューして"))
         #expect(launch.environment["PATH"] == "/usr/bin:/bin")
         #expect(launch.environment["TERM"] == "xterm-256color")
         #expect(h.sessions.record(for: ref, location: config.id).hasStarted)
+        #expect(h.sessions.sessionModel(for: ref, location: config.id) == .opus)
+    }
+
+    @Test func resumeUsesModelTheSessionStartedWith() async throws {
+        // 同じ PR と置き場所を別のモデルを選んで開き直しても、最初に起動したときのモデルで再開する
+        let sessions = makeSessions()
+        let first = harness(config: config, model: .fable, sessions: sessions)
+        await first.pane.start()
+        let second = harness(config: config, model: .haiku, stdout: "up-to-date\n", sessions: sessions)
+        await second.pane.start()
+        let args = try #require(second.terminals.first?.launch.args)
+        #expect(args.contains("--resume"))
+        let model = try #require(args.firstIndex(of: "--model"))
+        #expect(args[model + 1] == "fable")
     }
 
     @Test func configuredClaudePathIsLaunched() async throws {
@@ -115,7 +128,7 @@ struct ClaudePaneTests {
 
     @Test func secondStartResumes() async throws {
         let sessions = makeSessions()
-        sessions.markStarted(ref, location: config.id)
+        sessions.markStarted(ref, location: config.id, model: .buildDefault)
         let h = harness(config: config, sessions: sessions)
         await h.pane.start()
         let args = try #require(h.terminals.first?.launch.args)
@@ -266,9 +279,9 @@ struct ClaudePaneTests {
 
     @Test func quickFailureAfterResumeOffersNewSession() async throws {
         let sessions = makeSessions()
-        sessions.markStarted(ref, location: config.id)
+        sessions.markStarted(ref, location: config.id, model: .opus)
         let oldID = sessions.record(for: ref, location: config.id).sessionID
-        let h = harness(config: config, stdout: "up-to-date\n", sessions: sessions)
+        let h = harness(config: config, model: .haiku, stdout: "up-to-date\n", sessions: sessions)
         await h.pane.start()
         h.now += 2
         h.pane.processTerminated(h.terminals[0], exitCode: 1)
@@ -277,14 +290,18 @@ struct ClaudePaneTests {
 
         await h.pane.startNewSession()
         #expect(sessions.record(for: ref, location: config.id).sessionID != oldID)
-        #expect(try #require(h.terminals.last?.launch.args).contains("--session-id"))
+        let args = try #require(h.terminals.last?.launch.args)
+        #expect(args.contains("--session-id"))
+        // 新しいセッションも前のセッションのモデルで始める
+        let model = try #require(args.firstIndex(of: "--model"))
+        #expect(args[model + 1] == "opus")
         #expect(h.pane.state == .running)
         #expect(!h.pane.sessionMayBeMissing)
     }
 
     @Test func laterDisconnectOnlyOffersReconnect() async throws {
         let sessions = makeSessions()
-        sessions.markStarted(ref, location: config.id)
+        sessions.markStarted(ref, location: config.id, model: .buildDefault)
         let h = harness(config: config, stdout: "up-to-date\n", sessions: sessions)
         await h.pane.start()
         h.now += 60
