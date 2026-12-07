@@ -8,10 +8,18 @@ struct SubmitReviewSheet: View {
     /// 送信できたあとに呼ぶ (シートを閉じてから)。スレッドと会話を取り直す
     let onSubmitted: () async -> Void
 
+    init(list: FindingList, makeAPI: @escaping () -> (any PendingReviewAPI)?, onSubmitted: @escaping () async -> Void) {
+        self.list = list
+        self.makeAPI = makeAPI
+        self.onSubmitted = onSubmitted
+        _event = State(initialValue: list.record.reviewDraft?.event ?? .comment)
+        _reviewBody = State(initialValue: list.record.reviewDraft?.body ?? "")
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.undoManager) private var undoManager
-    @State private var event: ReviewEvent = .comment
-    @State private var reviewBody = ""
+    @State private var event: ReviewEvent
+    @State private var reviewBody: String
     @State private var bodySelection: TextSelection?
     /// pending review のコメント数。取れるまでは nil
     @State private var pendingCount: Int?
@@ -66,8 +74,12 @@ struct SubmitReviewSheet: View {
             HStack {
                 if list.isSubmitting { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("キャンセル", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+                Button("閉じる", role: .cancel) {
+                    list.saveReviewDraft(ReviewDraft(event: event, body: reviewBody))
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .help("書きかけの内容を残して閉じる。次に開いたときに続きから書ける")
                 Button("送信") { submit() }
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent)
