@@ -22,16 +22,29 @@ final class ReviewWorktreeStore {
     private(set) var isLoading = false
     private(set) var lastError: String?
 
+    /// マージ・クローズ済みで、まとめて消してよい entry。状態がまだわからない PR、レビューウィンドウを開いている PR、削除中のものは入れない
+    var finishedEntries: [Entry] {
+        entries.filter { entry in
+            guard let state = summaries[entry.ref]?.state, state != .open else { return false }
+            return !openRefs.contains(entry.ref) && !deleting.contains(entry.id)
+        }
+    }
+
     @ObservationIgnored private let configs: () -> [WorkspaceConfig]
     @ObservationIgnored private let loadToken: () -> String?
     @ObservationIgnored private let runner: any CommandRunner
+    @ObservationIgnored private let loadSummaries: (_ token: String, _ refs: [PRRef]) async throws -> [PRRef: PRSummary]
     /// 先に始まった refresh の結果で後の結果を上書きしないための世代
     @ObservationIgnored private var generation = 0
 
-    init(configs: @escaping () -> [WorkspaceConfig], loadToken: @escaping () -> String?, runner: any CommandRunner) {
+    init(
+        configs: @escaping () -> [WorkspaceConfig], loadToken: @escaping () -> String?, runner: any CommandRunner,
+        loadSummaries: @escaping (_ token: String, _ refs: [PRRef]) async throws -> [PRRef: PRSummary] = { try await GitHubClient(token: $0).pullRequestSummaries($1) }
+    ) {
         self.configs = configs
         self.loadToken = loadToken
         self.runner = runner
+        self.loadSummaries = loadSummaries
     }
 
     /// すべての置き場所で worktree を探してから、PR のタイトルと状態をまとめて取得する。
@@ -71,7 +84,7 @@ final class ReviewWorktreeStore {
 
         if let token = loadToken(), !found.isEmpty {
             do {
-                let summaries = try await GitHubClient(token: token).pullRequestSummaries(found.map(\.ref))
+                let summaries = try await loadSummaries(token, found.map(\.ref))
                 guard mine == generation else { return }
                 self.summaries = summaries
             } catch {
@@ -95,6 +108,24 @@ final class ReviewWorktreeStore {
         if isLoading {
             await refresh()
         }
+    }
+
+    /// 渡された entry を順に消し、消せなかったものを返す。同じリポジトリの git worktree remove がぶつからないよう、並行には消さない
+    func deleteFinished(_ entries: [Entry]) async -> [(entry: Entry, error: any Error)] {
+        Log.store.info("deleting finished review worktrees count=\(entries.count, privacy: .public)")
+        var failures: [(entry: Entry, error: any Error)] = []
+        for entry in entries {
+            do {
+                try await delete(entry)
+            } catch {
+                failures.append((entry, error))
+            }
+        }
+        // delete はレビューウィンドウを開いた PR を黙って飛ばすので、残っていないものを消せた数にする
+        let remaining = Set(self.entries.map(\.id))
+        let deleted = entries.count(where: { !remaining.contains($0.id) })
+        Log.store.info("deleted finished review worktrees deleted=\(deleted, privacy: .public) failed=\(failures.count, privacy: .public)")
+        return failures
     }
 
     func windowOpened(_ ref: PRRef) {
