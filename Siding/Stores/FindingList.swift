@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 nonisolated enum FindingListError: LocalizedError, Equatable {
     case staleCommit
@@ -367,8 +368,18 @@ final class FindingList {
         for id in queuedIDs {
             record.decisions[id]?.state = .submitted
         }
+        record.reviewDraft = nil
         saveRecord()
         append(.reviewSubmitted(event: event, body: body, queuedIDs: queuedIDs))
+    }
+
+    /// 送信シートを閉じたときに書きかけを残す。本文が空なら消す
+    func saveReviewDraft(_ draft: ReviewDraft) {
+        let draft = draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : draft
+        guard record.reviewDraft != draft else { return }
+        record.reviewDraft = draft
+        saveRecord()
+        Log.store.info("review draft saved ref=\(self.ref.repository, privacy: .public)#\(self.ref.number, privacy: .public) hasDraft=\(draft != nil, privacy: .public)")
     }
 
     /// GitHub のスレッドに合わせて `.queued` の決定を直す。GitHub には書き込まない。

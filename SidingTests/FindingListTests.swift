@@ -621,6 +621,25 @@ struct FindingListTests {
         #expect(list.record.decisions["f1"]?.state == .submitted)
     }
 
+    @Test func reviewDraftSurvivesReopenAndIsClearedBySubmit() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        list(api: api).saveReviewDraft(ReviewDraft(event: .requestChanges, body: "書きかけ"))
+        // 開き直しても残る
+        let reopened = list(api: api)
+        #expect(reopened.record.reviewDraft == ReviewDraft(event: .requestChanges, body: "書きかけ"))
+        try await reopened.submit(event: .requestChanges, body: "書きかけ")
+        #expect(list(api: api).record.reviewDraft == nil)
+    }
+
+    @Test func blankReviewDraftIsDropped() {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = list()
+        list.saveReviewDraft(ReviewDraft(event: .comment, body: "書きかけ"))
+        list.saveReviewDraft(ReviewDraft(event: .comment, body: " \n"))
+        #expect(list.record.reviewDraft == nil)
+    }
+
     @Test func reconcileMarksSubmittedAndDropsMissing() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }
         let api = withReview()

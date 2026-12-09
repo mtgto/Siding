@@ -43,4 +43,12 @@ nonisolated struct FindingRecord: Codable, Equatable, Sendable {
     var seenIDs: Set<String> = []
     /// 最後に読めた総評 (指摘ファイルから消えても、開き直しても出せるように。フェーズ 4 までの記録にはない)
     var summary: ReviewSummary? = nil
+    /// 送信シートを閉じたときの書きかけのレビュー。送信できたら消す
+    var reviewDraft: ReviewDraft? = nil
+}
+
+/// 送信シートで書きかけのレビュー
+nonisolated struct ReviewDraft: Codable, Equatable, Sendable {
+    var event: ReviewEvent
+    var body: String
 }

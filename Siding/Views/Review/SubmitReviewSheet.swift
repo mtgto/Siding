@@ -8,9 +8,19 @@ struct SubmitReviewSheet: View {
     /// 送信できたあとに呼ぶ (シートを閉じてから)。スレッドと会話を取り直す
     let onSubmitted: () async -> Void
 
+    init(list: FindingList, makeAPI: @escaping () -> (any PendingReviewAPI)?, onSubmitted: @escaping () async -> Void) {
+        self.list = list
+        self.makeAPI = makeAPI
+        self.onSubmitted = onSubmitted
+        _event = State(initialValue: list.record.reviewDraft?.event ?? .comment)
+        _reviewBody = State(initialValue: list.record.reviewDraft?.body ?? "")
+    }
+
     @Environment(\.dismiss) private var dismiss
-    @State private var event: ReviewEvent = .comment
-    @State private var reviewBody = ""
+    @Environment(\.undoManager) private var undoManager
+    @State private var event: ReviewEvent
+    @State private var reviewBody: String
+    @State private var bodySelection: TextSelection?
     /// pending review のコメント数。取れるまでは nil
     @State private var pendingCount: Int?
     @State private var pendingCountError: String?
@@ -26,9 +36,18 @@ struct SubmitReviewSheet: View {
                 }
             }
             .pickerStyle(.segmented)
-            Text("全体コメント")
-                .font(.callout)
-            TextEditor(text: $reviewBody)
+            HStack {
+                Text("全体コメント")
+                    .font(.callout)
+                Spacer()
+                if let summary = list.summary {
+                    Button("総評を挿入") { insert(summary.markdown) }
+                        .controlSize(.small)
+                        .disabled(list.isSubmitting)
+                        .help("Claude の総評をカーソル位置に入れる")
+                }
+            }
+            TextEditor(text: $reviewBody, selection: $bodySelection)
                 .font(.body)
                 .frame(minHeight: 140)
                 .disabled(list.isSubmitting)
@@ -55,8 +74,12 @@ struct SubmitReviewSheet: View {
             HStack {
                 if list.isSubmitting { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("キャンセル", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+                Button("閉じる", role: .cancel) {
+                    list.saveReviewDraft(ReviewDraft(event: event, body: reviewBody))
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .help("書きかけの内容を残して閉じる。次に開いたときに続きから書ける")
                 Button("送信") { submit() }
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent)
@@ -74,6 +97,26 @@ struct SubmitReviewSheet: View {
         if event == .approve { return true }
         let hasBody = !reviewBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return hasBody || (pendingCount ?? 0) > 0
+    }
+
+    /// カーソル位置 (範囲を選んでいればそれを置き換える。カーソルがなければ末尾) に入れ、カーソルを入れた文の後ろへ動かす
+    private func insert(_ text: String) {
+        let range: Range<String.Index> =
+            if case .selection(let range) = bodySelection?.indices { range } else { reviewBody.endIndex..<reviewBody.endIndex }
+        let offset = reviewBody.distance(from: reviewBody.startIndex, to: range.lowerBound) + text.count
+        var body = reviewBody
+        body.replaceSubrange(range, with: text)
+        replaceBody(with: body, actionName: "総評を挿入")
+        bodySelection = TextSelection(insertionPoint: body.index(body.startIndex, offsetBy: offset))
+    }
+
+    /// 本文を差し替え、Cmd+Z で戻せるようにする (TextEditor はバインディング経由の変更を取り消し履歴に積まない)
+    private func replaceBody(with body: String, actionName: String) {
+        let previous = reviewBody
+        reviewBody = body
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: undoManager) { _ in replaceBody(with: previous, actionName: actionName) }
+        undoManager.setActionName(actionName)
     }
 
     private func loadPendingCount() async {
