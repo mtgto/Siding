@@ -34,6 +34,10 @@ struct ReviewWorktreeStoreTests {
         ReviewWorktreeStore(configs: { configs }, loadToken: { nil }, runner: runner)
     }
 
+    private func summary(_ state: PRState) -> PRSummary {
+        PRSummary(title: "title", state: state, url: URL(string: "https://github.com/octo/app/pull/1")!, updatedAt: .distantPast)
+    }
+
     @Test func refreshListsWorktreesOfEveryLocation() async {
         // owner / name に使えない文字のリポジトリは、作業ディレクトリを消せないので出さない
         let bad = WorkspaceConfig(repository: "octo/..", location: .local, repositoryPath: "/r/bad", workRoot: "/w3", setupCommand: nil)
@@ -110,5 +114,45 @@ struct ReviewWorktreeStoreTests {
         #expect(runner.calls.count == 2)
         try await store.delete(entry)
         #expect(store.entries.isEmpty)
+    }
+
+    @Test func finishedEntriesAreMergedOrClosedWithoutOpenWindow() async throws {
+        let runner = ScriptedRunner(["/w1/octo/app": listed("pr 1\npr 2\npr 3\npr 4\npr 5\ndone\n")])
+        let ref = { PRRef(owner: "octo", name: "app", number: $0) }
+        // 4 は GitHub で見つからず、状態がわからない
+        let summaries = [ref(1): summary(.merged), ref(2): summary(.closed), ref(3): summary(.open), ref(5): summary(.merged)]
+        let store = ReviewWorktreeStore(configs: { [app] }, loadToken: { "token" }, runner: runner, loadSummaries: { _, _ in summaries })
+        await store.refresh()
+        #expect(store.finishedEntries.map(\.ref.number) == [5, 2, 1])
+
+        store.windowOpened(ref(5))
+        #expect(store.finishedEntries.map(\.ref.number) == [2, 1])
+    }
+
+    @Test func deleteFinishedDeletesEveryGivenEntry() async {
+        let runner = ScriptedRunner(["/w1/octo/app": listed("pr 1\npr 2\ndone\n")])
+        let store = makeStore([app], runner: runner)
+        await store.refresh()
+
+        let failures = await store.deleteFinished(store.entries)
+        #expect(failures.isEmpty)
+        #expect(store.entries.isEmpty)
+        #expect(Set(runner.calls.dropFirst().map(\.last)) == ["/w1/octo/app/pr-1", "/w1/octo/app/pr-2"])
+    }
+
+    @Test func deleteFinishedKeepsFailedEntryAndDeletesOthers() async throws {
+        let runner = ScriptedRunner([
+            "/w1/octo/app": listed("pr 1\npr 2\npr 3\ndone\n"),
+            "/w1/octo/app/pr-2": CommandResult(status: 1, stdout: "", stderr: "rm: Permission denied\n"),
+        ])
+        let store = makeStore([app], runner: runner)
+        await store.refresh()
+        let failing = try #require(store.entries.first { $0.ref.number == 2 })
+
+        let failures = await store.deleteFinished(store.entries)
+        #expect(failures.map { $0.entry } == [failing])
+        #expect(failures.first?.error as? WorktreeError == .failed("rm: Permission denied"))
+        #expect(store.entries == [failing])
+        #expect(Set(runner.calls.dropFirst().map(\.last)) == ["/w1/octo/app/pr-1", "/w1/octo/app/pr-2", "/w1/octo/app/pr-3"])
     }
 }

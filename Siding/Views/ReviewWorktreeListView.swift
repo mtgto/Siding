@@ -10,7 +10,11 @@ struct ReviewWorktreeListView: View {
     @Environment(\.openWindow) private var openWindow
     /// 削除を確認している entry
     @State private var pendingDeletion: Entry?
+    /// まとめて削除を確認している entry。確認した一覧だけを消すため、ボタンを押したときの一覧を持っておく
+    @State private var pendingBulkDeletion: [Entry]?
     @State private var deleteErrorMessage: String?
+
+    private static let deletionConsequence = "worktree の未コミットの変更も消えます。決定した指摘と行動ログはアプリに残ります。"
 
     /// 状態がまだわからない PR もオープンに入れる
     private func isOpen(_ entry: Entry) -> Bool {
@@ -72,12 +76,26 @@ struct ReviewWorktreeListView: View {
             }
         }
         .navigationSplitViewColumnWidth(min: 280, ideal: 340)
+        .toolbar {
+            ToolbarItem {
+                Button("マージ・クローズ済みを削除…", systemImage: "trash") { pendingBulkDeletion = store.finishedEntries }
+                    // 消している間に押し直すと、同じリポジトリの worktree を並行に消してしまう
+                    .disabled(store.finishedEntries.isEmpty || !store.deleting.isEmpty)
+                    .help("マージ・クローズ済みの PR の worktree と指摘ファイルをまとめて削除する")
+            }
+        }
         .task { await store.refresh() }
         .alert("worktree を削除", isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }), presenting: pendingDeletion) { entry in
             Button("削除", role: .destructive) { Task { await delete(entry) } }
             Button("キャンセル", role: .cancel) {}
         } message: { entry in
-            Text(verbatim: "\(entry.ref.repository)#\(entry.ref.number) (\(entry.location.name)) の worktree と指摘ファイルを削除します。worktree の未コミットの変更も消えます。決定した指摘と行動ログはアプリに残ります。")
+            Text(verbatim: "\(reference(entry)) の worktree と指摘ファイルを削除します。\(Self.deletionConsequence)")
+        }
+        .alert("マージ・クローズ済みの worktree を削除", isPresented: Binding(get: { pendingBulkDeletion != nil }, set: { if !$0 { pendingBulkDeletion = nil } }), presenting: pendingBulkDeletion) { entries in
+            Button("削除", role: .destructive) { Task { await deleteFinished(entries) } }
+            Button("キャンセル", role: .cancel) {}
+        } message: { entries in
+            Text(verbatim: bulkDeletionMessage(entries))
         }
         .alert("削除できませんでした", isPresented: Binding(get: { deleteErrorMessage != nil }, set: { if !$0 { deleteErrorMessage = nil } })) {
             Button("OK") {}
@@ -116,6 +134,23 @@ struct ReviewWorktreeListView: View {
         } catch {
             deleteErrorMessage = error.localizedDescription
         }
+    }
+
+    private func deleteFinished(_ entries: [Entry]) async {
+        let failures = await store.deleteFinished(entries)
+        guard !failures.isEmpty else { return }
+        deleteErrorMessage = failures.map { "\(reference($0.entry)): \($0.error.localizedDescription)" }.joined(separator: "\n")
+    }
+
+    private func bulkDeletionMessage(_ entries: [Entry]) -> String {
+        let limit = 10
+        var lines = entries.prefix(limit).map(reference)
+        if entries.count > limit { lines.append("ほか \(entries.count - limit) 件") }
+        return "次の \(entries.count) 件の worktree と指摘ファイルを削除します。\(Self.deletionConsequence)\n\n" + lines.joined(separator: "\n")
+    }
+
+    private func reference(_ entry: Entry) -> String {
+        "\(entry.ref.repository)#\(entry.ref.number) (\(entry.location.name))"
     }
 }
 
