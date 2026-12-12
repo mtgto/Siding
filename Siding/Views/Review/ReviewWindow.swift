@@ -490,6 +490,7 @@ struct ReviewWindow: View {
             await reviewWorktrees.refresh()
             return
         }
+        LiveStorage.reviewLog.append(.reviewReset, ref: ref, location: config.id)
         // 古い指摘一覧が記録を書き戻さないように、先に外して読み直しのタスクに切り替えてから記録を消す
         findingList = nil
         findingsGeneration += 1

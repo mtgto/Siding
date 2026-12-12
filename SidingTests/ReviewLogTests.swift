@@ -66,4 +66,15 @@ struct ReviewLogTests {
         #expect(rows[1]["type"] as? String == "thread_resolved")
         #expect(rows[1]["resolved"] as? Bool == true)
     }
+
+    @Test func reviewResetLineHasOnlyCommonFields() throws {
+        let dir = URL.temporaryDirectory.appending(path: "siding-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = ReviewLog(url: dir.appending(path: "review-log.jsonl"))
+        log.append(.reviewReset, ref: ref, location: location)
+        let rows = try lines(at: log.url)
+        #expect(rows[0]["type"] as? String == "review_reset")
+        #expect(rows[0]["location"] as? String == "11111111-2222-3333-4444-555555555555")
+        #expect(Set(rows[0].keys) == ["ts", "type", "repository", "number", "location"])
+    }
 }

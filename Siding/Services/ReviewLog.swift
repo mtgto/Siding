@@ -14,6 +14,8 @@ nonisolated enum ReviewLogEvent: Sendable {
     case reviewSubmitted(event: ReviewEvent, body: String, queuedIDs: [String])
     case threadReplied(id: String, body: String)
     case threadResolved(id: String, resolved: Bool)
+    /// レビューを最初からやり直した。これより後の指摘は新しいセッションのもので、同じ id でも前の指摘とは別物
+    case reviewReset
 
     var type: String {
         switch self {
@@ -28,6 +30,7 @@ nonisolated enum ReviewLogEvent: Sendable {
         case .reviewSubmitted: "review_submitted"
         case .threadReplied: "thread_replied"
         case .threadResolved: "thread_resolved"
+        case .reviewReset: "review_reset"
         }
     }
 
@@ -56,6 +59,8 @@ nonisolated enum ReviewLogEvent: Sendable {
             ["id": id, "body": body]
         case let .threadResolved(id, resolved):
             ["id": id, "resolved": resolved]
+        case .reviewReset:
+            [:]
         }
     }
 
