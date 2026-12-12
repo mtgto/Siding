@@ -110,6 +110,8 @@ struct WorkspaceConfigDraft: Identifiable {
     var setupCommand = ""
     var claudePath = ""
     var checkoutProfiles: [CheckoutProfileDraft] = []
+    /// コピーするファイル。1 行に 1 つ
+    var copyFiles = ""
 
     init() {}
 
@@ -122,6 +124,7 @@ struct WorkspaceConfigDraft: Identifiable {
         setupCommand = config.setupCommand ?? ""
         claudePath = config.claudePath ?? ""
         checkoutProfiles = config.checkoutProfiles.map(CheckoutProfileDraft.init)
+        copyFiles = config.copyFiles.joined(separator: "\n")
         switch config.location {
         case .local:
             kind = .local
@@ -164,6 +167,13 @@ struct WorkspaceConfigDraft: Identifiable {
         }
         let profiles = checkoutProfiles.compactMap(\.profile)
         guard profiles.count == checkoutProfiles.count else { return nil }
+        // 先頭の / は付けても付けなくても同じ意味にする
+        let copyFiles = copyFiles.split(whereSeparator: \.isNewline)
+            .map { line in
+                let path = line.trimmingCharacters(in: .whitespaces)
+                return String(path.drop { $0 == "/" })
+            }
+            .filter { !$0.isEmpty }
         let setup = Self.trimmed(setupCommand)
         let claude = Self.trimmed(claudePath)
         return WorkspaceConfig(
@@ -171,6 +181,7 @@ struct WorkspaceConfigDraft: Identifiable {
             repositoryPath: repositoryPath, workRoot: workRoot,
             setupCommand: setup.isEmpty ? nil : setup,
             checkoutProfiles: profiles,
+            copyFiles: copyFiles,
             claudePath: claude.isEmpty ? nil : claude
         )
     }
@@ -296,6 +307,20 @@ private struct WorkspaceConfigEditor: View {
                     Text("チェックアウトの設定")
                 } footer: {
                     Text("設定があると、worktree を初めて作るときにどれを使うか (またはすべてチェックアウトするか) を選べます。ディレクトリは リポジトリのルートからの相対パスで、1 行に 1 つ書きます。選んだ設定のディレクトリだけを sparse-checkout (cone) でチェックアウトします。cone モードなので、リポジトリのルートと、選んだディレクトリの親にあたる各ディレクトリの直下のファイルもチェックアウトされます。`a/b/c` のような深いパスも指定できます。sparse-checkout の設定を worktree ごとに持つため、git がリポジトリの .git/config に extensions.worktreeConfig = true を書き込みます (worktree を消しても残ります)。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Section {
+                    TextEditor(text: $draft.copyFiles)
+                        .font(.body.monospaced())
+                        .multilineTextAlignment(.leading)
+                        .frame(height: 60)
+                } header: {
+                    Text("コピーするファイル")
+                } footer: {
+                    Text("リポジトリのルートからの相対パス (例: foo/.npmrc) を 1 行に 1 つ書きます。worktree を初めて作るとき、初期化コマンドの前に、リポジトリのパスから worktree の同じ場所へコピーします。親ディレクトリが worktree にない (sparse-checkout でチェックアウトしなかった) ファイルや、worktree にすでにあるファイルはコピーしません。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

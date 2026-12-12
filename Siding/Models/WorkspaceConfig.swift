@@ -54,6 +54,9 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
     var setupCommand: String?
     /// 1 つ以上あれば、worktree を初めて作るときにどれを使うか (またはすべてか) を選ぶ
     var checkoutProfiles: [CheckoutProfile]
+    /// worktree を初めて作るときに、リポジトリのパスから worktree の同じ場所へコピーするファイル。
+    /// リポジトリのルートからの相対パス (`foo/.npmrc` など)。親ディレクトリが worktree にないファイルはコピーしない
+    var copyFiles: [String]
     /// claude の実行ファイルのフルパス。nil なら PATH から `claude` を探す
     var claudePath: String?
 
@@ -64,7 +67,7 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
     init(
         id: UUID = UUID(), name: String = "", repository: String, location: Location,
         repositoryPath: String, workRoot: String, setupCommand: String?,
-        checkoutProfiles: [CheckoutProfile] = [], claudePath: String? = nil
+        checkoutProfiles: [CheckoutProfile] = [], copyFiles: [String] = [], claudePath: String? = nil
     ) {
         self.id = id
         self.name = name.isEmpty ? location.defaultName : name
@@ -74,14 +77,15 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
         self.workRoot = workRoot
         self.setupCommand = setupCommand
         self.checkoutProfiles = checkoutProfiles
+        self.copyFiles = copyFiles
         self.claudePath = claudePath
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, repository, location, repositoryPath, workRoot, setupCommand, checkoutProfiles, claudePath
+        case id, name, repository, location, repositoryPath, workRoot, setupCommand, checkoutProfiles, copyFiles, claudePath
     }
 
-    /// id と name がなかったころ (置き場所がリポジトリごとに 1 つだった) や、チェックアウトの設定や claude のパスがなかったころの保存データも読む
+    /// id と name がなかったころ (置き場所がリポジトリごとに 1 つだった) や、チェックアウトの設定やコピーするファイルや claude のパスがなかったころの保存データも読む
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let location = try c.decode(Location.self, forKey: .location)
@@ -94,6 +98,7 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
             workRoot: try c.decode(String.self, forKey: .workRoot),
             setupCommand: try c.decodeIfPresent(String.self, forKey: .setupCommand),
             checkoutProfiles: try c.decodeIfPresent([CheckoutProfile].self, forKey: .checkoutProfiles) ?? [],
+            copyFiles: try c.decodeIfPresent([String].self, forKey: .copyFiles) ?? [],
             claudePath: try c.decodeIfPresent(String.self, forKey: .claudePath)
         )
     }

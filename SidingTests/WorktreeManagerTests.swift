@@ -42,6 +42,7 @@ struct WorktreeManagerTests {
             sha,
             "pull/12/head",
             "",
+            "",
         ] + directories
     }
 
@@ -62,6 +63,25 @@ struct WorktreeManagerTests {
         let runner = FakeRunner(stdout: "created\n")
         await #expect(throws: WorktreeError.self) {
             try await WorktreeManager(config: config(), runner: runner).prepare(ref, headSHA: sha, directories: ["a", "b\nc"])
+        }
+        #expect(runner.calls.isEmpty)
+    }
+
+    @Test func preparePassesCopyFilesOnePerLine() async throws {
+        var config = config()
+        config.copyFiles = ["foo/.npmrc", ".npmrc"]
+        #expect(WorktreeManager.prepareArguments(config: config, ref: ref, headSHA: sha, directories: ["apps/web"]).suffix(2) == [
+            "foo/.npmrc\n.npmrc", "apps/web",
+        ])
+    }
+
+    @Test(arguments: ["../x", "/abs", "a/../b", "a\nb"])
+    func prepareRejectsCopyFileOutsideRepositoryWithoutRunningGit(_ path: String) async {
+        var config = config()
+        config.copyFiles = ["ok/.npmrc", path]
+        let runner = FakeRunner(stdout: "created\n")
+        await #expect(throws: WorktreeError.self) {
+            try await WorktreeManager(config: config, runner: runner).prepare(ref, headSHA: sha)
         }
         #expect(runner.calls.isEmpty)
     }
@@ -396,6 +416,67 @@ struct WorktreeManagerTests {
 
         // 利用者のチェックアウトはすべてのファイルのまま
         #expect(try await fixture.sh("git -C \(fixture.q(fixture.repo)) config --bool core.sparseCheckout || true") != "true")
+    }
+
+    @Test func copiesFilesWhoseParentIsCheckedOutBeforeSetup() async throws {
+        let fixture = try await GitFixture()
+        defer { fixture.cleanUp() }
+        let ref = PRRef(owner: "octo", name: "app", number: 1)
+        var config = fixture.config
+        config.copyFiles = ["apps/web/.npmrc", "docs/.npmrc", ".npmrc", "missing/.npmrc"]
+        // コピーは初期化コマンドより前
+        config.setupCommand = "test -f apps/web/.npmrc && test -f .npmrc && touch setup-ran"
+        let manager = WorktreeManager(config: config, runner: fixture.runner)
+        let worktree = config.worktreePath(ref)
+        let head = try await pushTree(fixture)
+        // 利用者のチェックアウトにある、git で管理していないファイル
+        try await fixture.sh("""
+        cd \(fixture.q(fixture.repo))
+        mkdir -p apps/web docs
+        echo web > apps/web/.npmrc
+        echo docs > docs/.npmrc
+        echo root > .npmrc
+        """)
+
+        #expect(try await manager.prepare(ref, headSHA: head, directories: ["apps/web"]) == .created)
+        #expect(FileManager.default.fileExists(atPath: worktree + "/setup-ran"))
+        #expect(try String(contentsOfFile: worktree + "/apps/web/.npmrc", encoding: .utf8) == "web\n")
+        #expect(try String(contentsOfFile: worktree + "/.npmrc", encoding: .utf8) == "root\n")
+        // docs はチェックアウトしていないので、コピーもしない
+        #expect(!FileManager.default.fileExists(atPath: worktree + "/docs"))
+        #expect(try await fixture.sh("git -C \(fixture.q(worktree)) status --porcelain --untracked-files=no").isEmpty)
+    }
+
+    @Test func doesNotCopyThroughSymlinksInPullRequest() async throws {
+        let fixture = try await GitFixture()
+        defer { fixture.cleanUp() }
+        let ref = PRRef(owner: "octo", name: "app", number: 1)
+        var config = fixture.config
+        config.copyFiles = ["linked/.npmrc", "dangling/.npmrc"]
+        let manager = WorktreeManager(config: config, runner: fixture.runner)
+        let worktree = config.worktreePath(ref)
+        let outside = fixture.root.appending(path: "outside").path
+        try FileManager.default.createDirectory(atPath: outside, withIntermediateDirectories: true)
+        // PR が、ディレクトリを worktree の外へのリンクにしたり、コピー先をリンク切れのリンクにしたりする
+        let head = try await fixture.sh("""
+        cd \(fixture.q(fixture.source))
+        ln -s \(fixture.q(outside)) linked
+        mkdir dangling && ln -s \(fixture.q(outside + "/stolen")) dangling/.npmrc
+        git add -A && git commit -q -m links
+        git push -q -f origin HEAD:refs/pull/1/head
+        git rev-parse HEAD
+        """)
+        try await fixture.sh("""
+        cd \(fixture.q(fixture.repo))
+        mkdir -p linked dangling
+        echo token > linked/.npmrc
+        echo token > dangling/.npmrc
+        """)
+
+        #expect(try await manager.prepare(ref, headSHA: head) == .created)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: outside).isEmpty)
+        // リンクはそのまま
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: worktree + "/dangling/.npmrc") == outside + "/stolen")
     }
 
     @Test func failedSparseCheckoutLeavesNoWorktree() async throws {
