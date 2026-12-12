@@ -324,6 +324,20 @@ struct ClaudeLauncherTests {
         #expect(!after.hasStarted)
     }
 
+    @Test func forgetStartsNewSessionWithChosenModel() {
+        // やり直しでは前のセッションのモデルを引き継がず、選んだモデルで新しいセッションを始める
+        let defaults = makeDefaults()
+        let store = ClaudeSessionStore(defaults: defaults)
+        let first = store.record(for: ref, location: local)
+        store.markStarted(ref, location: local, model: .haiku)
+        store.forget(ref, location: local)
+        let reloaded = ClaudeSessionStore(defaults: defaults)
+        #expect(reloaded.sessionModel(for: ref, location: local) == nil)
+        let after = reloaded.record(for: ref, location: local)
+        #expect(after.sessionID != first.sessionID)
+        #expect(!after.hasStarted)
+    }
+
     @Test func sessionModelIsTheModelTheSessionStartedWith() {
         let defaults = makeDefaults()
         let store = ClaudeSessionStore(defaults: defaults)

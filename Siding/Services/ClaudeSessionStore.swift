@@ -71,6 +71,12 @@ final class ClaudeSessionStore {
         persist()
     }
 
+    /// 記録を消す。次の起動は新しいセッションで、モデルも選び直せる (レビューを最初からやり直すとき用)
+    func forget(_ ref: PRRef, location: UUID) {
+        records[Self.key(ref, location)] = nil
+        persist()
+    }
+
     /// この PR で最後に使った置き場所
     func lastLocation(for ref: PRRef) -> UUID? {
         lastLocations[Self.prKey(ref)]

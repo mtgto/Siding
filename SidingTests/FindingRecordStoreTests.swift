@@ -43,6 +43,17 @@ struct FindingRecordStoreTests {
         #expect(FindingRecordStore.load(from: url) == record)
     }
 
+    @Test func removeDropsRecordAndIgnoresMissingFile() {
+        let root = tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = FindingRecordStore.url(for: ref, location: location, root: root)
+        FindingRecordStore.save(FindingRecord(seenIDs: ["f1"]), to: url)
+        FindingRecordStore.remove(at: url)
+        #expect(FindingRecordStore.load(from: url) == FindingRecord())
+        // もう一度消しても失敗しない
+        FindingRecordStore.remove(at: url)
+    }
+
     @Test func missingOrBrokenFileLoadsEmptyRecord() throws {
         let root = tempDir()
         defer { try? FileManager.default.removeItem(at: root) }
