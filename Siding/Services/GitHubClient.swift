@@ -37,6 +37,7 @@ nonisolated struct GitHubClient: Sendable {
         request.httpBody = try JSONEncoder().encode(GraphQLRequest(query: Self.searchDocument, variables: ["q": query]))
 
         let (data, response) = try await GitHubAPI.session.data(for: request)
+        Log.network.debug("graphql request token=\(token, privacy: .public)")
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
         Log.network.info("POST graphql search status=\(http.statusCode, privacy: .public) query=\(query, privacy: .public) rateLimitRemaining=\(http.value(forHTTPHeaderField: "X-RateLimit-Remaining") ?? "-", privacy: .public)")
         try GitHubError.check(http, body: data)
