@@ -244,7 +244,7 @@ struct ReviewWindow: View {
             Button("やり直す", role: .destructive) { Task { await resetReview(session) } }
             Button("キャンセル", role: .cancel) {}
         } message: {
-            Text(verbatim: "pr-\(ref.number) の worktree、指摘ファイル、決定した指摘の記録 (積んだ・送信済みの指摘の追従を含む) と総評を消し、新しい Claude のセッションでレビューを始めます。worktree の未コミットの変更も消えます。GitHub の pending review に積んだコメントと送信済みのコメントは GitHub に残ります (pending review は送信すると一緒に送られます)。前の会話の記録は claude 側に残ります")
+            Text(verbatim: "pr-\(ref.number) の worktree、指摘ファイル、決定した指摘の記録 (積んだ・送信済みの指摘の追従を含む) と総評を消し、新しい Claude のセッションでレビューを始めます。worktree の未コミットの変更も消えます。GitHub の pending review に積んだコメントと送信済みのコメントは GitHub に残ります。積んだコメントは差分ビューから削除できます (残すと、次にレビューを送信したときに一緒に送られます)。前の会話の記録は claude 側に残ります")
         }
         .alert("削除できませんでした", isPresented: Binding(get: { deleteErrorMessage != nil }, set: { if !$0 { deleteErrorMessage = nil } })) {
             Button("OK") {}
@@ -590,7 +590,7 @@ struct ReviewWindow: View {
                 try await api.deleteComment(id: commentID)
             }
         } catch {
-            actionError = ("返信を削除できませんでした", error.localizedDescription)
+            actionError = ("コメントを削除できませんでした", error.localizedDescription)
         }
         await refreshAfterWrite(session, rerenderOnFailure: true)
     }

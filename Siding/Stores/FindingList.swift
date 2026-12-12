@@ -549,6 +549,11 @@ final class FindingList {
         guard let thread = threads.first(where: { $0.comments.contains { $0.id == commentID } }),
               Self.pendingComment(commentID, in: [thread]) != nil
         else { throw FindingListError.commentNotPending }
+        // 積んだ指摘のコメントは、指摘リストの「取り消し」と同じく決定も戻す
+        if let decision = record.decisions.values.first(where: { $0.state == .queued && $0.commentID == commentID }) {
+            try await undo(decision.finding.id)
+            return
+        }
         if let decision = submittedDecision(forThread: thread.id) {
             guard !busyIDs.contains(decision.finding.id) else { throw FindingListError.busy }
             try await deletePendingReply(decision.finding.id, commentID: commentID)
