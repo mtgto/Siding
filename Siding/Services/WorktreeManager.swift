@@ -98,17 +98,23 @@ nonisolated struct WorktreeManager: Sendable {
         if let bad = directories.first(where: { $0.contains(where: \.isNewline) }) {
             throw WorktreeError.failed("改行を含むディレクトリはチェックアウトできません: \(bad)")
         }
+        // コピーするファイルも 1 行に 1 つ渡す。リポジトリと worktree の外を指さないよう、絶対パスと `..` は受け付けない
+        if let bad = config.copyFiles.first(where: {
+            $0.contains(where: \.isNewline) || $0.hasPrefix("/") || $0.split(separator: "/").contains("..")
+        }) {
+            throw WorktreeError.failed("コピーするファイルはリポジトリのルートからの相対パスで、改行や .. を含まないものにしてください: \(bad)")
+        }
         let argv = config.location.shellArgv(
             script: Self.prepareScript,
             arguments: Self.prepareArguments(config: config, ref: ref, headSHA: headSHA, directories: directories),
             interactive: false)
         let result = try await runner.run(argv)
         guard result.status == 0 else {
-            Log.worktree.error("prepare failed ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) directories=\(directories.count, privacy: .public) error=\(Self.message(result), privacy: .public)")
+            Log.worktree.error("prepare failed ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) directories=\(directories.count, privacy: .public) copyFiles=\(config.copyFiles.count, privacy: .public) error=\(Self.message(result), privacy: .public)")
             throw WorktreeError.failed(Self.message(result))
         }
         let last = result.stdout.split(whereSeparator: \.isNewline).last.map(String.init)
-        Log.worktree.info("prepare ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) directories=\(directories.count, privacy: .public) result=\(last ?? "-", privacy: .public)")
+        Log.worktree.info("prepare ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) directories=\(directories.count, privacy: .public) copyFiles=\(config.copyFiles.count, privacy: .public) result=\(last ?? "-", privacy: .public)")
         switch last {
         case "created": return .created
         case "updated": return .updated
@@ -144,7 +150,7 @@ nonisolated struct WorktreeManager: Sendable {
     rm -rf -- "$3"
     """
 
-    /// `prepareScript` の位置パラメータ。決まった 7 個のあとに、チェックアウトするディレクトリを並べる
+    /// `prepareScript` の位置パラメータ。決まった 8 個のあとに、チェックアウトするディレクトリを並べる
     static func prepareArguments(config: WorkspaceConfig, ref: PRRef, headSHA: String, directories: [String]) -> [String] {
         [
             config.repositoryPath,
@@ -154,17 +160,19 @@ nonisolated struct WorktreeManager: Sendable {
             headSHA,
             "pull/\(ref.number)/head",
             config.setupCommand ?? "",
+            config.copyFiles.joined(separator: "\n"),
         ] + directories
     }
 
     /// 結果として最後に `created` / `updated` / `up-to-date` / `dirty` のどれかを 1 行出力するスクリプト。
     /// git などの出力は stderr に回す。値は `prepareArguments` の位置パラメータで受け取る。
     /// 初期化コマンドは利用者が書いたシェルのコマンドなので、`sh -c` で実行する。
-    /// ディレクトリがあれば、worktree を作るときにそこだけを sparse-checkout (cone) でチェックアウトする
+    /// ディレクトリがあれば、worktree を作るときにそこだけを sparse-checkout (cone) でチェックアウトする。
+    /// コピーするファイル (1 行に 1 つ) は、worktree を作るときに初期化コマンドの前にコピーする
     static let prepareScript = #"""
     set -e
-    repo=$1 pr_dir=$2 worktree=$3 siding=$4 sha=$5 refspec=$6 setup=$7
-    shift 7
+    repo=$1 pr_dir=$2 worktree=$3 siding=$4 sha=$5 refspec=$6 setup=$7 copy=$8
+    shift 8
     # 作りかけの worktree を残すと「ある」とみなされて作り直されないので、消してから失敗する
     discard() {
       [ ! -e "$worktree/.git" ] || git -C "$repo" worktree remove --force "$worktree" >&2
@@ -182,6 +190,17 @@ nonisolated struct WorktreeManager: Sendable {
       else
         git -C "$repo" worktree add --detach "$worktree" "$sha" >&2
       fi
+      # 親ディレクトリが worktree にない (sparse-checkout でチェックアウトしなかった) ファイルや、すでにあるファイルはコピーしない
+      # PR のシンボリックリンクをたどって worktree の外に書かないよう、親ディレクトリの実際の場所を確かめ、コピー先のリンクにも書かない
+      ( worktree_real=$(cd -P -- "$worktree" && pwd -P) || exit 1
+        printf '%s\n' "$copy" | while IFS= read -r file; do
+          [ -n "$file" ] && [ -f "$repo/$file" ] || continue
+          dir=$(cd -P -- "$worktree/$(dirname -- "$file")" 2>/dev/null && pwd -P) || continue
+          case "$dir/" in "$worktree_real"/*) ;; *) continue ;; esac
+          dest=$dir/$(basename -- "$file")
+          [ ! -e "$dest" ] && [ ! -L "$dest" ] || continue
+          cp -- "$repo/$file" "$dest" || exit 1
+        done ) >&2 || discard
       if [ -n "$setup" ]; then (cd -- "$worktree" && sh -c "$setup") >&2; fi
       echo created
     elif [ "$(git -C "$worktree" rev-parse HEAD)" = "$sha" ]; then

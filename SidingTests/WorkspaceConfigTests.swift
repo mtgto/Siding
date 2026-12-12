@@ -109,6 +109,7 @@ struct WorkspaceConfigTests {
         defaults.set(Data(saved.utf8), forKey: "WorkspaceConfigs")
         let config = try #require(WorkspaceConfigStore(defaults: defaults).configs(for: "octo/app").first)
         #expect(config.checkoutProfiles.isEmpty)
+        #expect(config.copyFiles.isEmpty)
         #expect(config.setupCommand == "pnpm install")
         #expect(config.claudePath == nil)
         #expect(config.claudeExecutable == "claude")
@@ -140,6 +141,21 @@ struct WorkspaceConfigTests {
         WorkspaceConfigStore(defaults: defaults).save(config)
         #expect(WorkspaceConfigStore(defaults: defaults).config(id: config.id) == config)
         #expect(WorkspaceConfigDraft(config).config == config)
+    }
+
+    @Test func copyFilesRoundTripThroughStoreAndDraft() {
+        let defaults = makeDefaults()
+        let config = WorkspaceConfig(
+            repository: "a/mono", location: .local, repositoryPath: "/r", workRoot: "/w", setupCommand: nil,
+            copyFiles: ["foo/.npmrc", ".npmrc"]
+        )
+        WorkspaceConfigStore(defaults: defaults).save(config)
+        #expect(WorkspaceConfigStore(defaults: defaults).config(id: config.id) == config)
+        #expect(WorkspaceConfigDraft(config).config == config)
+        var draft = WorkspaceConfigDraft(config)
+        // 先頭の / は取り、空の行は捨てる
+        draft.copyFiles = " /foo/.npmrc \n\n  \nbar/.npmrc\n"
+        #expect(draft.config?.copyFiles == ["foo/.npmrc", "bar/.npmrc"])
     }
 
     @Test func draftRequiresCompleteProfiles() {
