@@ -60,11 +60,11 @@ nonisolated struct ThreadPayload: Encodable, Equatable, Sendable {
     static func from(_ thread: ReviewThread) -> ThreadPayload {
         ThreadPayload(id: thread.id, side: thread.diffSide, line: thread.line, isResolved: thread.isResolved,
                       isOutdated: thread.isOutdated, canResolve: thread.comments.contains { !$0.isPending },
-                      comments: thread.comments.enumerated().map { index, comment in
+                      comments: thread.comments.map { comment in
                           let canEdit = comment.isMine && comment.isPending
                           return CommentPayload(id: comment.id, author: comment.authorLogin, bodyHTML: comment.bodyHTML,
                                                 createdAt: comment.createdAt, isPending: comment.isPending, canEdit: canEdit,
-                                                canDelete: canEdit && index > 0, url: comment.url)
+                                                canDelete: canEdit, url: comment.url)
                       })
     }
 

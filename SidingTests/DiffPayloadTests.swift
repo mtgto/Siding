@@ -48,12 +48,12 @@ struct DiffPayloadTests {
         #expect(json.contains(#""id":"mine""#))
         #expect(json.contains(#""canEdit":true"#))
 
-        // 積んだ指摘 (スレッドの最初のコメント) は編集できるが、ここでは消さない
+        // スレッドの最初のコメントも消せる (やり直しで記録をなくした古い指摘のコメントを消せるように)
         let queued = ThreadPayload.from(ReviewThread(
             id: "q", path: "a.rb", line: 3, originalLine: 3, diffSide: .right, isResolved: false, isOutdated: false,
             comments: [comment("finding", mine: true, pending: true)]))
         #expect(queued.comments.map(\.canEdit) == [true])
-        #expect(queued.comments.map(\.canDelete) == [false])
+        #expect(queued.comments.map(\.canDelete) == [true])
     }
 
     @Test func marksThreadsWithReplyDrafts() throws {

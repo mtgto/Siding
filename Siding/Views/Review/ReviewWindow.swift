@@ -43,6 +43,9 @@ struct ReviewWindow: View {
     @State private var isDeleteConfirmationPresented = false
     @State private var deleteErrorMessage: String?
     @State private var isDeleting = false
+    @State private var isResetConfirmationPresented = false
+    /// レビューをやり直すたびに増やして、指摘一覧を記録から読み直す
+    @State private var findingsGeneration = 0
     @State private var dismissedClosedBanner = false
     /// 指摘を積む・見送るシート (指摘リストと差分ビューのカードの両方から開く)
     @State private var findingSheet: FindingSheet?
@@ -70,7 +73,7 @@ struct ReviewWindow: View {
                 await load(session)
             }
             // 指摘ファイルを読み続ける。ウィンドウを閉じるか置き場所が変わればタスクごと止まる
-            .task(id: workspaceConfig) { await watchFindings(workspaceConfig) }
+            .task(id: FindingsTaskID(config: workspaceConfig, generation: findingsGeneration)) { await watchFindings(workspaceConfig) }
             .onAppear {
                 web.onFindingClicked = { id in
                     showsFindings = true
@@ -236,6 +239,12 @@ struct ReviewWindow: View {
             Button("キャンセル", role: .cancel) {}
         } message: {
             Text(verbatim: "pr-\(ref.number) の worktree と指摘ファイルを削除します。worktree の未コミットの変更も消えます。決定した指摘と行動ログはアプリに残ります。Claude のセッションは終了します (会話の記録は残り、再接続すると worktree を作り直して再開できます)")
+        }
+        .alert("レビューを最初からやり直す", isPresented: $isResetConfirmationPresented) {
+            Button("やり直す", role: .destructive) { Task { await resetReview(session) } }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text(verbatim: "pr-\(ref.number) の worktree、指摘ファイル、決定した指摘の記録 (積んだ・送信済みの指摘の追従を含む) と総評を消し、新しい Claude のセッションでレビューを始めます。worktree の未コミットの変更も消えます。GitHub の pending review に積んだコメントと送信済みのコメントは GitHub に残ります。積んだコメントは差分ビューから削除できます (残すと、次にレビューを送信したときに一緒に送られます)。前の会話の記録は claude 側に残ります")
         }
         .alert("削除できませんでした", isPresented: Binding(get: { deleteErrorMessage != nil }, set: { if !$0 { deleteErrorMessage = nil } })) {
             Button("OK") {}
@@ -416,6 +425,8 @@ struct ReviewWindow: View {
                 }
                 Button("worktree を削除…", role: .destructive) { isDeleteConfirmationPresented = true }
                     .disabled(workspaceConfig == nil || isDeleting)
+                Button("レビューを最初からやり直す…", role: .destructive) { isResetConfirmationPresented = true }
+                    .disabled(workspaceConfig == nil || isDeleting)
             }
             .help("その他の操作")
 
@@ -462,18 +473,47 @@ struct ReviewWindow: View {
         guard let config = workspaceConfig, !isDeleting else { return }
         isDeleting = true
         defer { isDeleting = false }
+        if await removeWorktree(config) {
+            findingList?.ingest(nil)
+            dismissedClosedBanner = true
+        }
+        await reviewWorktrees.refresh()
+    }
+
+    /// worktree、指摘の記録、Claude のセッションの記録を消して、新しいセッションでレビューを始め直す
+    private func resetReview(_ session: ReviewSession) async {
+        guard let config = workspaceConfig, !isDeleting else { return }
+        isDeleting = true
+        defer { isDeleting = false }
+        Log.review.info("resetting the review ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) location=\(config.id.uuidString, privacy: .public)")
+        guard await removeWorktree(config) else {
+            await reviewWorktrees.refresh()
+            return
+        }
+        LiveStorage.reviewLog.append(.reviewReset, ref: ref, location: config.id)
+        // 古い指摘一覧が記録を書き戻さないように、先に外して読み直しのタスクに切り替えてから記録を消す
+        findingList = nil
+        findingsGeneration += 1
+        FindingRecordStore.remove(at: FindingRecordStore.url(for: ref, location: config.id, root: LiveStorage.findingsRoot))
+        LiveStorage.claudeSessions.forget(ref, location: config.id)
+        claude = nil
+        updateClaude(session)
+        await reviewWorktrees.refresh()
+    }
+
+    /// Claude を止めてから worktree と PR のディレクトリを消す。消せなければ理由をアラートで出して false を返す
+    private func removeWorktree(_ config: WorkspaceConfig) async -> Bool {
         claude?.isLocked = true
         defer { claude?.isLocked = false }
         // 準備 (worktree の作成) の途中で消さないように、起動が終わるまで待つ
         await claude?.stopAndWait()
         do {
             try await WorktreeManager(config: config, runner: ProcessRunner()).remove(ref)
-            findingList?.ingest(nil)
-            dismissedClosedBanner = true
+            return true
         } catch {
             deleteErrorMessage = error.localizedDescription
+            return false
         }
-        await reviewWorktrees.refresh()
     }
 
     private func load(_ session: ReviewSession) async {
@@ -550,7 +590,7 @@ struct ReviewWindow: View {
                 try await api.deleteComment(id: commentID)
             }
         } catch {
-            actionError = ("返信を削除できませんでした", error.localizedDescription)
+            actionError = ("コメントを削除できませんでした", error.localizedDescription)
         }
         await refreshAfterWrite(session, rerenderOnFailure: true)
     }
@@ -771,4 +811,10 @@ private struct ReviewBanner<Actions: View>: View {
         .background(.regularMaterial)
         .overlay(alignment: .bottom) { Divider() }
     }
+}
+
+/// 指摘一覧を読み続けるタスクの id。置き場所が変わるか、レビューをやり直したら作り直す
+private struct FindingsTaskID: Equatable {
+    let config: WorkspaceConfig?
+    let generation: Int
 }

@@ -19,6 +19,16 @@ nonisolated enum FindingRecordStore {
         }
     }
 
+    /// 記録を消す。ないときは何もしない
+    static func remove(at url: URL) {
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch CocoaError.fileNoSuchFile {
+        } catch {
+            Log.store.error("failed to remove \(url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     static func save(_ record: FindingRecord, to url: URL) {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

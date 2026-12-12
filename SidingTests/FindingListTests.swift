@@ -555,6 +555,31 @@ struct FindingListTests {
         #expect(logRows("finding_undone").first?["from"] as? String == "queued")
     }
 
+    @Test func deletingQueuedCommentFromDiffViewUndoesDecision() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.ingest(file([entry("f1")]))
+        try await list.queue("f1", body: "b", headSHA: head)
+        list.reconcile(threads: [fullThread("T1", comments: [comment("C-a.swift", mine: true, pending: true)])],
+                       fetchedAt: Date(timeIntervalSince1970: 0))
+        try await list.deletePendingComment("C-a.swift")
+        #expect(api.calls.last == .delete(id: "C-a.swift"))
+        #expect(list.queued.isEmpty)
+        #expect(list.undecided.map(\.id) == ["f1"])
+    }
+
+    @Test func deletingOrphanedFirstCommentFromDiffView() async throws {
+        // やり直しで記録をなくした指摘のコメント (Siding はどの指摘のものか知らない)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = withReview()
+        let list = list(api: api)
+        list.reconcile(threads: [fullThread("T-old", comments: [comment("C-old", mine: true, pending: true)])],
+                       fetchedAt: Date(timeIntervalSince1970: 0))
+        try await list.deletePendingComment("C-old")
+        #expect(api.calls.last == .delete(id: "C-old"))
+    }
+
     @Test func undoAfterExternalSubmitDoesNotDelete() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }
         let api = withReview()
