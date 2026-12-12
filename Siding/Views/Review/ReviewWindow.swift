@@ -133,7 +133,9 @@ struct ReviewWindow: View {
             claude = nil
             return
         }
-        let pane = ClaudePane(ref: ref, detail: detail, config: config, checkout: chosenCheckout, model: chosenModel, sessions: LiveStorage.claudeSessions)
+        let pane = ClaudePane(
+            ref: ref, detail: detail, config: config, checkout: chosenCheckout, model: chosenModel,
+            sessions: LiveStorage.claudeSessions, reviewInstructions: { LiveStorage.reviewInstructions })
         claude = pane
         pane.begin()
     }

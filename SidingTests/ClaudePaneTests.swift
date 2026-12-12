@@ -53,7 +53,7 @@ struct ClaudePaneTests {
             var sleeper: () async -> Void = {}
             pane = ClaudePane(
                 ref: ref, detail: detail, config: config, checkout: checkout, model: model,
-                runner: runner, sessions: sessions,
+                runner: runner, sessions: sessions, reviewInstructions: { "- PR 本文を確かめる" },
                 environment: ["PATH": "/usr/bin:/bin"],
                 now: { clock() },
                 sleep: { _ in await sleeper() },
@@ -135,6 +135,8 @@ struct ClaudePaneTests {
         let resume = try #require(args.firstIndex(of: "--resume"))
         #expect(args[resume + 1] == sessions.record(for: ref, location: config.id).sessionID.uuidString.lowercased())
         #expect(!args.contains { $0.contains("をレビューして") })
+        // 再開でもシステムプロンプトを渡し直すので、設定したレビューの観点が届く
+        #expect(args.contains { $0.contains("### 観点\n- PR 本文を確かめる") })
     }
 
     @Test func dirtyWorktreeStillLaunchesWithNotice() async {

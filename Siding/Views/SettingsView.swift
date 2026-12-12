@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     enum Tab: String {
-        case general, claude
+        case general, claude, review
     }
 
     /// レビューウィンドウの「Claude の設定」から Claude のタブを開くために、選択中のタブを保存する
@@ -17,6 +17,9 @@ struct SettingsView: View {
             SwiftUI.Tab("Claude", systemImage: "terminal", value: Tab.claude) {
                 WorkspaceSettingsView()
                     .frame(width: 520, height: 360)
+            }
+            SwiftUI.Tab("レビュー", systemImage: "checklist", value: Tab.review) {
+                ReviewInstructionsSettingsView()
             }
         }
     }
@@ -89,6 +92,37 @@ private struct GeneralSettingsView: View {
                 """)
                 .font(.caption.monospaced())
                 .textSelection(.enabled)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520)
+        .padding()
+    }
+}
+
+/// 設定ウィンドウの「レビュー」タブ。Claude に渡すレビューの観点を書く
+private struct ReviewInstructionsSettingsView: View {
+    @AppStorage(ReviewInstructions.key) private var instructions = ReviewInstructions.defaultText
+
+    var body: some View {
+        Form {
+            Section {
+                TextEditor(text: $instructions)
+                    .font(.body)
+                    .frame(minHeight: 200)
+                HStack {
+                    Spacer()
+                    Button("既定に戻す") {
+                        UserDefaults.standard.removeObject(forKey: ReviewInstructions.key)
+                    }
+                    .disabled(instructions == ReviewInstructions.defaultText)
+                }
+            } header: {
+                Text("レビューの観点")
+            } footer: {
+                Text("Claude のシステムプロンプトに入れます。「Issue がなければ飛ばす」「CI が通れば十分な PR もある」のように、PR によって観点を使い分ける条件もここに書きます。変更は次に Claude を起動 (再接続) したときから効きます。空なら観点を指示しません。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
