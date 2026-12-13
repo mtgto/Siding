@@ -22,4 +22,6 @@ enum LiveStorage {
 
     /// コメントのフッター。設定を変えたらすぐ効くように、読むたびに UserDefaults から読む
     static var commentFooter: String { UserDefaults.standard.string(forKey: CommentFooter.key) ?? "" }
+    /// レビューの観点。設定がなければ既定の観点
+    static var reviewInstructions: String { UserDefaults.standard.string(forKey: ReviewInstructions.key) ?? ReviewInstructions.defaultText }
 }

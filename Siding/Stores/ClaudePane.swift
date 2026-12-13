@@ -72,6 +72,8 @@ final class ClaudePane {
 
     @ObservationIgnored private let runner: any CommandRunner
     @ObservationIgnored private let sessions: ClaudeSessionStore
+    /// レビューの観点。設定を変えたら次の起動 (再接続) から効くように、起動のたびに読む
+    @ObservationIgnored private let reviewInstructions: () -> String
     @ObservationIgnored private let environment: [String: String]?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let sleep: (Duration) async -> Void
@@ -95,6 +97,7 @@ final class ClaudePane {
         model: ClaudeModel = .buildDefault,
         runner: any CommandRunner = ProcessRunner(),
         sessions: ClaudeSessionStore,
+        reviewInstructions: @escaping () -> String,
         environment: [String: String]? = nil,
         now: @escaping () -> Date = Date.init,
         sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
@@ -107,6 +110,7 @@ final class ClaudePane {
         self.model = model
         self.runner = runner
         self.sessions = sessions
+        self.reviewInstructions = reviewInstructions
         self.environment = environment
         self.now = now
         self.sleep = sleep
@@ -211,7 +215,7 @@ final class ClaudePane {
         let command = ClaudeLauncher.command(
             record: record,
             model: model,
-            systemPrompt: ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config),
+            systemPrompt: ClaudeLauncher.systemPrompt(ref: ref, detail: detail, config: config, reviewInstructions: reviewInstructions()),
             initialPrompt: ClaudeLauncher.initialPrompt(detail: detail),
             executable: config.claudeExecutable
         )
