@@ -724,7 +724,7 @@ struct ReviewWindow: View {
 
     /// 指摘のファイルを開いてその行へジャンプする
     private func open(_ finding: Finding, in session: ReviewSession) async {
-        // 「前回のレビューから」に入っていないファイルは「見つかりません」になるので、全体に戻してから開く
+        // 「前回のレビューから」に入っていないファイルは変更なしで表示されてしまうので、全体に戻して差分を開く
         if session.range == .sinceLastReview,
            !session.displayedFiles.contains(where: { $0.path == finding.path }),
            session.files.contains(where: { $0.path == finding.path }) {

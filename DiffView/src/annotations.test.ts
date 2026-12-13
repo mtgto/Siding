@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vite-plus/test';
-import { buildAnnotations } from './annotations.ts';
+import { buildAnnotations, toFileAnnotations } from './annotations.ts';
 import type { FilePayload, FindingPayload, ThreadPayload } from './protocol.ts';
 
 function thread(id: string, side: 'LEFT' | 'RIGHT', line: number | null): ThreadPayload {
@@ -84,5 +84,27 @@ test('anchors a range finding at its last line', () => {
   assert.deepEqual(
     annotations.map((a) => [a.side, a.lineNumber]),
     [['additions', 9]],
+  );
+});
+
+test('a file without changes merges both sides of a line into one annotation', () => {
+  const annotations = toFileAnnotations(
+    buildAnnotations(file({ threads: [thread('t', 'RIGHT', 3)], outdatedThreads: [thread('o', 'RIGHT', null)] }), [
+      finding('left', 'LEFT', 3),
+      finding('right', 'RIGHT', 5),
+    ]),
+  );
+  assert.deepEqual(
+    annotations.map(({ lineNumber, metadata }) => ({
+      lineNumber,
+      kind: metadata.kind,
+      threads: metadata.threads.map((thread) => thread.id),
+      findings: metadata.kind === 'line' ? metadata.findings.map((finding) => finding.id) : [],
+    })),
+    [
+      { lineNumber: 0, kind: 'outdated', threads: ['o'], findings: [] },
+      { lineNumber: 3, kind: 'line', threads: ['t'], findings: ['left'] },
+      { lineNumber: 5, kind: 'line', threads: [], findings: ['right'] },
+    ],
   );
 });

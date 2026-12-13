@@ -323,24 +323,32 @@ final class ReviewSession {
     /// 読み込みがキャンセルされた (別のファイルに切り替えた) ときは nil。呼び出し側は何も表示しない
     func content(for path: String) async -> FileDisplay? {
         let rangeBase = range == .sinceLastReview ? lastReviewedCommit : baseCommit
-        guard let detail, let rangeBase, let change = displayedFiles.first(where: { $0.path == path }) else {
+        guard let detail, let rangeBase else {
             return .unavailable("ファイルが見つかりません")
         }
-        if !change.hasPatch && change.additions + change.deletions > Self.maxLinesWithoutPatch {
+        let change = displayedFiles.first(where: { $0.path == path })
+        if let change, !change.hasPatch && change.additions + change.deletions > Self.maxLinesWithoutPatch {
             return .unavailable("ファイルが大きすぎます")
         }
         do {
-            async let base: FileContent? = change.status == .added
-                ? nil : cachedContent(path: change.previousPath ?? change.path, commit: rangeBase)
-            async let head: FileContent? = change.status == .removed
-                ? nil : cachedContent(path: change.path, commit: detail.headSHA)
-            let (baseContent, headContent) = try await (base, head)
+            let baseContent, headContent: FileContent?
+            if let change {
+                async let base: FileContent? = change.status == .added
+                    ? nil : cachedContent(path: change.previousPath ?? change.path, commit: rangeBase)
+                async let head: FileContent? = change.status == .removed
+                    ? nil : cachedContent(path: change.path, commit: detail.headSHA)
+                (baseContent, headContent) = try await (base, head)
+            } else {
+                // 差分にないファイル (指摘で開いたものなど) は、head の内容を変更前後の両方にして変更なしで見せる
+                let content = try await cachedContent(path: path, commit: detail.headSHA)
+                (baseContent, headContent) = (content, content)
+            }
             if Task.isCancelled { return nil }
             if let reason = Self.unavailableReason(baseContent) ?? Self.unavailableReason(headContent) {
                 return .unavailable(reason)
             }
             let split = ThreadPayload.split(threads.filter { $0.path == path })
-            return .diff(FilePayload(path: change.path, previousPath: change.previousPath,
+            return .diff(FilePayload(path: path, previousPath: change?.previousPath,
                                      baseContent: baseContent?.text, headContent: headContent?.text,
                                      threads: split.current, outdatedThreads: split.outdated))
         } catch is CancellationError {
