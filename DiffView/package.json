@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "vp dev --open /dev.html",
     "build": "vp build",
     "check": "vp check",
     "test": "vp test run"
