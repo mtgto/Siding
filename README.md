@@ -16,7 +16,7 @@
 
 ## 開発
 
-レビューウィンドウの差分ビューは `DiffView/` (pnpm + [Vite+](https://viteplus.dev/) + `@pierre/diffs`) で作り、`Siding/DiffViewDist/` に出力してアプリのリソースに含める。出力はコミットしないので、アプリをビルドする前に一度作っておく (Node.js 24 と pnpm が必要)。`make diffview` はフォーマット・lint・型チェック (`vp check`)、テスト (`vp test`)、ビルド (`vp build`) を順に実行する。
+レビューウィンドウの差分ビューは `DiffView/` (pnpm + [Vite+](https://viteplus.dev/) + `@pierre/diffs`) で作り、`Siding/DiffViewDist/` に出力してアプリのリソースに含める。出力はコミットしないので、アプリをビルドする前に一度作っておく (Node.js 24 と pnpm が必要)。`make diffview` はフォーマット・lint・型チェック (`vp check`)、テスト (`vp test`)、ビルド (`vp build`) を順に実行する。差分ビューの表示だけを確かめるときは、`DiffView/` で `pnpm dev` を実行する (ブラウザで `/dev.html` が開く)。見本 (`src/dev-fixtures.ts`) か FilePayload の JSON ファイルを描き、アプリへ送るメッセージを右下に出す。
 
 ```sh
 make diffview
