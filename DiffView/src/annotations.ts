@@ -1,4 +1,4 @@
-import type { DiffLineAnnotation } from '@pierre/diffs';
+import type { DiffLineAnnotation, LineAnnotation as FileLineAnnotation } from '@pierre/diffs';
 import type { FilePayload, FindingPayload, ThreadPayload } from './protocol.ts';
 
 /** 注釈の metadata。1 行に複数のスレッドや指摘が付くことがあるので、同じ side と行のものを 1 つにまとめる */
@@ -40,4 +40,20 @@ export function buildAnnotations(file: FilePayload, findings: FindingPayload[]):
     });
   }
   return annotations;
+}
+
+/** 変更のないファイルを 1 つのファイルとして描くときの注釈。左右の行番号が同じなので side を外し、同じ行のものをまとめる */
+export function toFileAnnotations(annotations: DiffLineAnnotation<Annotation>[]): FileLineAnnotation<Annotation>[] {
+  const merged = new Map<string, FileLineAnnotation<Annotation>>();
+  for (const { lineNumber, metadata } of annotations) {
+    const key = `${metadata.kind}:${lineNumber}`;
+    const existing = merged.get(key)?.metadata;
+    const next: Annotation =
+      existing?.kind === 'line' && metadata.kind === 'line'
+        ? { kind: 'line', threads: [...existing.threads, ...metadata.threads], findings: [...existing.findings, ...metadata.findings] }
+        : metadata;
+    // @pierre/diffs の注釈の型は metadata の union を分配するので、union のままの metadata は代入できない
+    merged.set(key, { lineNumber, metadata: next } as FileLineAnnotation<Annotation>);
+  }
+  return [...merged.values()];
 }

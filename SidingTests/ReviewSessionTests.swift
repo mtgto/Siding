@@ -193,6 +193,22 @@ struct ReviewSessionTests {
         #expect(await source.contentCalls.count == 2)
     }
 
+    @Test func fileOutsideTheDiffShowsItsHeadContentUnchanged() async {
+        let source = FakeDataSource()
+        await source.configure(files: [change("a.rb")], contents: ["head:lib/b.rb": .text("same")])
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        guard case .diff(let payload) = await session.content(for: "lib/b.rb") else {
+            Issue.record("expected diff")
+            return
+        }
+        #expect(payload.path == "lib/b.rb")
+        #expect(payload.baseContent == "same")
+        #expect(payload.headContent == "same")
+        #expect(await source.contentCalls.map(\.commit) == ["head"])
+        #expect(await session.content(for: "missing.rb") == .unavailable("ファイルの内容を取得できません"))
+    }
+
     @Test func cachesContentPerCommitAndPath() async {
         let source = FakeDataSource()
         await source.configure(files: [change("a.rb")], contents: ["mergeBase:a.rb": .text("old"), "head:a.rb": .text("new")])

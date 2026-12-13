@@ -1,7 +1,7 @@
-import { FileDiff, type FileContents } from '@pierre/diffs';
+import { File, FileDiff, type FileContents } from '@pierre/diffs';
 import { getOrCreateWorkerPoolSingleton } from '@pierre/diffs/worker';
 import HighlightWorker from '@pierre/diffs/worker/worker.js?worker&inline';
-import { buildAnnotations, type Annotation } from './annotations';
+import { buildAnnotations, toFileAnnotations, type Annotation } from './annotations';
 import { renderFindings } from './findings';
 import { inPageTargetIDs } from './links';
 import type { FilePayload, FindingPayload, LineRef, OutgoingMessage, ViewOptions } from './protocol';
@@ -33,7 +33,9 @@ const workerManager = getOrCreateWorkerPoolSingleton({
 });
 
 const root = document.getElementById('root')!;
-let current: { instance: FileDiff<Annotation, unknown>; file: FilePayload; container: HTMLElement } | null = null;
+/** 変更のあるファイルは差分 (FileDiff)、変更のないファイルは 1 つのファイル (File) で描く */
+type Viewer = FileDiff<Annotation, unknown> | File<Annotation, unknown>;
+let current: { instance: Viewer; file: FilePayload; container: HTMLElement } | null = null;
 /** 描画を待っている、スクロールして強調する行 */
 let pendingReveal: { ref: LineRef; expanded: boolean } | null = null;
 /** 描き直しのあとに戻すスクロール位置 */
@@ -131,6 +133,9 @@ function findLineElement(container: HTMLElement, ref: LineRef): HTMLElement | nu
   const line = ref.line;
   const column = shadow.querySelector(ref.side === 'LEFT' ? 'code[data-deletions]' : 'code[data-additions]');
   if (column) return column.querySelector<HTMLElement>(`[data-line="${line}"]`);
+  // 1 つのファイルの表示 (File) は 1 つの列 (code[data-code]) で、左右の行番号が同じ
+  const single = shadow.querySelector('code[data-code]');
+  if (single) return single.querySelector<HTMLElement>(`[data-line="${line}"]`);
   const unified = shadow.querySelector('code[data-unified]');
   if (!unified) return null;
   return ref.side === 'LEFT'
@@ -160,7 +165,7 @@ function tryReveal() {
     });
     return;
   }
-  if (!reveal.expanded) {
+  if (!reveal.expanded && instance instanceof FileDiff) {
     reveal.expanded = true;
     // たたまれた範囲を展開すると描き直され、onPostRender から tryReveal がもう一度呼ばれる
     if (instance.revealLine(reveal.ref.line, reveal.ref.side === 'LEFT' ? 'deletions' : 'additions')) return;
@@ -179,10 +184,22 @@ function updateFileInPlace(file: FilePayload, options: ViewOptions, findings: Fi
   if (!current || !isSameFileContent(current.file, file)) return false;
   const { instance } = current;
   current.file = file;
-  instance.setOptions({ ...instance.options, diffStyle: options.diffStyle, expandUnchanged: options.expandAll });
-  instance.setLineAnnotations(buildAnnotations(file, findings));
+  applyOptions(instance, options);
+  setAnnotations(instance, file, findings);
   rerenderKeepingScroll();
   return true;
+}
+
+/** 1 つのファイルの表示には、差分の表示方法と展開の設定がない */
+function applyOptions(instance: Viewer, options: ViewOptions) {
+  if (!(instance instanceof FileDiff)) return;
+  instance.setOptions({ ...instance.options, diffStyle: options.diffStyle, expandUnchanged: options.expandAll });
+}
+
+function setAnnotations(instance: Viewer, file: FilePayload, findings: FindingPayload[]) {
+  const annotations = buildAnnotations(file, findings);
+  if (instance instanceof FileDiff) instance.setLineAnnotations(annotations);
+  else instance.setLineAnnotations(toFileAnnotations(annotations));
 }
 
 function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPayload[]) {
@@ -200,25 +217,45 @@ function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPa
     return;
   }
 
+  const renderAnnotation = ({ metadata }: { metadata?: Annotation }) => {
+    if (!metadata) return undefined;
+    return metadata.kind === 'outdated'
+      ? renderOutdatedThreads(metadata.threads, threadHandlers)
+      : renderLineAnnotation(metadata.threads, metadata.findings);
+  };
+  const common = {
+    stickyHeader: true,
+    renderHeaderFilenameSuffix: () => renderCopyPathButton(file.path),
+    onPostRender(_node: HTMLElement, _instance: unknown, phase: string) {
+      if (phase === 'unmount') return;
+      restoreScroll();
+      tryReveal();
+    },
+  };
+  const annotations = buildAnnotations(file, findings);
+  if (file.isUnchanged && newFile) {
+    const instance = new File<Annotation, unknown>(
+      {
+        ...common,
+        renderAnnotation,
+        onLineClick(props) {
+          post({ type: 'lineClicked', path: file.path, side: 'RIGHT', line: props.lineNumber });
+        },
+      },
+      workerManager,
+    );
+    // onPostRender が render の中で呼ばれても current を参照できるよう、先に入れておく
+    current = { instance, file, container };
+    instance.render({ file: newFile, containerWrapper: container, lineAnnotations: toFileAnnotations(annotations) });
+    return;
+  }
   const instance = new FileDiff<Annotation, unknown>(
     {
+      ...common,
       diffStyle: options.diffStyle,
       expandUnchanged: options.expandAll,
       hunkSeparators: 'line-info',
-      stickyHeader: true,
-      renderHeaderFilenameSuffix: () => renderCopyPathButton(file.path),
-      renderAnnotation(annotation) {
-        const metadata = annotation.metadata;
-        if (!metadata) return undefined;
-        return metadata.kind === 'outdated'
-          ? renderOutdatedThreads(metadata.threads, threadHandlers)
-          : renderLineAnnotation(metadata.threads, metadata.findings);
-      },
-      onPostRender(_node, _instance, phase) {
-        if (phase === 'unmount') return;
-        restoreScroll();
-        tryReveal();
-      },
+      renderAnnotation,
       onLineClick(props) {
         post({
           type: 'lineClicked',
@@ -236,7 +273,7 @@ function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPa
     oldFile,
     newFile,
     containerWrapper: container,
-    lineAnnotations: buildAnnotations(file, findings),
+    lineAnnotations: annotations,
   } as Parameters<typeof instance.render>[0]);
 }
 
@@ -255,12 +292,12 @@ window.siding = {
   },
   setOptions(options) {
     if (!current) return;
-    current.instance.setOptions({ ...current.instance.options, diffStyle: options.diffStyle, expandUnchanged: options.expandAll });
+    applyOptions(current.instance, options);
     current.instance.rerender();
   },
   setFindings(findings) {
     if (!current) return;
-    current.instance.setLineAnnotations(buildAnnotations(current.file, findings));
+    setAnnotations(current.instance, current.file, findings);
     rerenderKeepingScroll();
   },
   revealLine(ref) {

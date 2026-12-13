@@ -92,7 +92,10 @@ nonisolated struct FilePayload: Encodable, Equatable, Sendable {
     let threads: [ThreadPayload]
     let outdatedThreads: [ThreadPayload]
 
-    enum CodingKeys: String, CodingKey { case path, previousPath, baseContent, headContent, threads, outdatedThreads }
+    /// 変更前後が同じ (PR の差分にないファイルなど)。差分ではなく 1 つのファイルとして見せるので、左右に並べる・ファイル全体の設定は効かない
+    var isUnchanged: Bool { baseContent != nil && baseContent == headContent }
+
+    enum CodingKeys: String, CodingKey { case path, previousPath, baseContent, headContent, isUnchanged, threads, outdatedThreads }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -100,6 +103,7 @@ nonisolated struct FilePayload: Encodable, Equatable, Sendable {
         try container.encode(previousPath, forKey: .previousPath)
         try container.encode(baseContent, forKey: .baseContent)
         try container.encode(headContent, forKey: .headContent)
+        try container.encode(isUnchanged, forKey: .isUnchanged)
         try container.encode(threads, forKey: .threads)
         try container.encode(outdatedThreads, forKey: .outdatedThreads)
     }

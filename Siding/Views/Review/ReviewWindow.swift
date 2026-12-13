@@ -361,6 +361,8 @@ struct ReviewWindow: View {
 
     /// 表示中のファイルを差分にできない理由
     @State private var fileUnavailableReason: String?
+    /// 表示中のファイルが変更なし (差分ではなく 1 つのファイルとして見せている)
+    @State private var displayedFileIsUnchanged = false
 
     @ToolbarContentBuilder
     private func toolbar(_ session: ReviewSession) -> some ToolbarContent {
@@ -381,6 +383,7 @@ struct ReviewWindow: View {
                 Toggle("ファイル全体", systemImage: "arrow.up.and.down.text.horizontal", isOn: $expandAll)
                     .help("差分の外の行もすべて表示する")
             }
+            .disabled(displayedFileIsUnchanged)
 
             Button("再読み込み", systemImage: "arrow.clockwise") { Task { await load(session) } }
 
@@ -724,7 +727,7 @@ struct ReviewWindow: View {
 
     /// 指摘のファイルを開いてその行へジャンプする
     private func open(_ finding: Finding, in session: ReviewSession) async {
-        // 「前回のレビューから」に入っていないファイルは「見つかりません」になるので、全体に戻してから開く
+        // 「前回のレビューから」に入っていないファイルは変更なしで表示されてしまうので、全体に戻して差分を開く
         if session.range == .sinceLastReview,
            !session.displayedFiles.contains(where: { $0.path == finding.path }),
            session.files.contains(where: { $0.path == finding.path }) {
@@ -745,6 +748,7 @@ struct ReviewWindow: View {
             guard !Task.isCancelled else { return }
             fileUnavailableReason = nil
             displayedPath = nil
+            displayedFileIsUnchanged = false
             guard let detail = session.detail else { return }
             web.showOverview(html: OverviewHTML.render(detail: detail, conversation: session.conversation))
         case .file(let path):
@@ -758,6 +762,7 @@ struct ReviewWindow: View {
                 let reveal = pendingReveal?.path == path ? pendingReveal?.line : nil
                 pendingReveal = nil
                 displayedPath = path
+                displayedFileIsUnchanged = payload.isUnchanged
                 shownMarkers = markers(for: path)
                 shownReplyDrafts = replyDraftThreadIDs
                 web.showFile(payload.withReplyDrafts(shownReplyDrafts), options: options, findings: shownMarkers, reveal: reveal)
@@ -765,6 +770,7 @@ struct ReviewWindow: View {
                 fileUnavailableReason = reason
                 pendingReveal = nil
                 displayedPath = nil
+                displayedFileIsUnchanged = false
             }
         }
     }
