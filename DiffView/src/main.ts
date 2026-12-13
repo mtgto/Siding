@@ -190,14 +190,6 @@ function updateFileInPlace(file: FilePayload, options: ViewOptions, findings: Fi
   return true;
 }
 
-/**
- * 変更前後が同じ (PR の差分にないファイルなど)。差分として描くと変更のない行が 1 行も描かれないので、
- * 1 つのファイルとして描く
- */
-function isUnchanged(file: FilePayload): boolean {
-  return file.baseContent != null && file.baseContent === file.headContent;
-}
-
 /** 1 つのファイルの表示には、差分の表示方法と展開の設定がない */
 function applyOptions(instance: Viewer, options: ViewOptions) {
   if (!(instance instanceof FileDiff)) return;
@@ -241,7 +233,7 @@ function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPa
     },
   };
   const annotations = buildAnnotations(file, findings);
-  if (isUnchanged(file) && newFile) {
+  if (file.isUnchanged && newFile) {
     const instance = new File<Annotation, unknown>(
       {
         ...common,

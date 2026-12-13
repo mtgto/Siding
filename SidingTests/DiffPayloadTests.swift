@@ -17,6 +17,14 @@ struct DiffPayloadTests {
         #expect(json.contains(#""baseContent":null"#))
         #expect(json.contains(#""previousPath":null"#))
         #expect(json.contains(#""headContent":"x""#))
+        #expect(json.contains(#""isUnchanged":false"#))
+    }
+
+    @Test func fileWithTheSameContentOnBothSidesIsUnchanged() throws {
+        let payload = FilePayload(path: "a.rb", previousPath: nil, baseContent: "x", headContent: "x", threads: [], outdatedThreads: [])
+        #expect(payload.isUnchanged)
+        let json = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+        #expect(json.contains(#""isUnchanged":true"#))
     }
 
     @Test func onlyThreadsWithSubmittedCommentsCanBeResolved() throws {

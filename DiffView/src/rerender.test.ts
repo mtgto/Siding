@@ -4,7 +4,16 @@ import type { FilePayload } from './protocol.ts';
 import { isSameFileContent } from './rerender.ts';
 
 function file(overrides: Partial<FilePayload>): FilePayload {
-  return { path: 'a.rb', previousPath: null, baseContent: 'old', headContent: 'new', threads: [], outdatedThreads: [], ...overrides };
+  return {
+    path: 'a.rb',
+    previousPath: null,
+    baseContent: 'old',
+    headContent: 'new',
+    isUnchanged: false,
+    threads: [],
+    outdatedThreads: [],
+    ...overrides,
+  };
 }
 
 test('same path and contents with different threads is the same file content', () => {

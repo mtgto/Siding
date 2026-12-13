@@ -25,7 +25,16 @@ function finding(id: string, side: 'LEFT' | 'RIGHT', line: number, startLine: nu
 }
 
 function file(overrides: Partial<FilePayload>): FilePayload {
-  return { path: 'a.rb', previousPath: null, baseContent: 'old', headContent: 'new', threads: [], outdatedThreads: [], ...overrides };
+  return {
+    path: 'a.rb',
+    previousPath: null,
+    baseContent: 'old',
+    headContent: 'new',
+    isUnchanged: false,
+    threads: [],
+    outdatedThreads: [],
+    ...overrides,
+  };
 }
 
 test('groups threads on the same side and line into one annotation', () => {

@@ -31,6 +31,8 @@ export interface FilePayload {
   previousPath: string | null;
   baseContent: string | null;
   headContent: string | null;
+  /** 変更前後が同じ (PR の差分にないファイルなど)。差分として描くと 1 行も描かれないので、1 つのファイルとして描く */
+  isUnchanged: boolean;
   threads: ThreadPayload[];
   outdatedThreads: ThreadPayload[];
 }
