@@ -44,6 +44,8 @@ struct ReviewWindow: View {
     @State private var deleteErrorMessage: String?
     @State private var isDeleting = false
     @State private var isResetConfirmationPresented = false
+    @State private var isAddSparseDirectoryPresented = false
+    @State private var sparseDirectory = ""
     /// レビューをやり直すたびに増やして、指摘一覧を記録から読み直す
     @State private var findingsGeneration = 0
     @State private var dismissedClosedBanner = false
@@ -248,6 +250,15 @@ struct ReviewWindow: View {
         } message: {
             Text(verbatim: "pr-\(ref.number) の worktree、指摘ファイル、決定した指摘の記録 (積んだ・送信済みの指摘の追従を含む) と総評を消し、新しい Claude のセッションでレビューを始めます。worktree の未コミットの変更も消えます。GitHub の pending review に積んだコメントと送信済みのコメントは GitHub に残ります。積んだコメントは差分ビューから削除できます (残すと、次にレビューを送信したときに一緒に送られます)。前の会話の記録は claude 側に残ります")
         }
+        .alert("sparse-checkout にディレクトリを追加", isPresented: $isAddSparseDirectoryPresented) {
+            TextField("ディレクトリ", text: $sparseDirectory, prompt: Text(verbatim: ".github"))
+            Button("追加") {
+                if let config = workspaceConfig { Task { await addSparseDirectory(sparseDirectory, config: config) } }
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("リポジトリのルートからの相対パスで指定します。PR の head にあるディレクトリを worktree にチェックアウトし、Claude から見えるようにします")
+        }
         .alert("削除できませんでした", isPresented: Binding(get: { deleteErrorMessage != nil }, set: { if !$0 { deleteErrorMessage = nil } })) {
             Button("OK") {}
         } message: {
@@ -428,6 +439,8 @@ struct ReviewWindow: View {
                     }
                     .disabled(workspaceConfig == nil)
                 }
+                Button("sparse-checkout にディレクトリを追加…", systemImage: "folder.badge.plus") { isAddSparseDirectoryPresented = true }
+                    .disabled(workspaceConfig == nil || isDeleting)
                 Button("worktree を削除…", role: .destructive) { isDeleteConfirmationPresented = true }
                     .disabled(workspaceConfig == nil || isDeleting)
                 Button("レビューを最初からやり直す…", role: .destructive) { isResetConfirmationPresented = true }
@@ -460,6 +473,23 @@ struct ReviewWindow: View {
         } catch {
             Log.review.error("opening the worktree in VS Code failed \(ref.repository, privacy: .public)#\(ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
             actionError = ("VS Code で開けませんでした", error.localizedDescription)
+        }
+    }
+
+    /// sparse-checkout で作った worktree に、作ったときに選ばなかったディレクトリ (.github など) を足す
+    private func addSparseDirectory(_ directory: String, config: WorkspaceConfig) async {
+        Log.review.info("adding a directory to the sparse-checkout of the worktree \(ref.repository, privacy: .public)#\(ref.number, privacy: .public) directory=\(directory, privacy: .public)")
+        do {
+            switch try await WorktreeManager(config: config, runner: ProcessRunner()).addSparseCheckoutDirectory(ref, directory: directory) {
+            case .added:
+                sparseDirectory = ""
+                actionError = ("ディレクトリを追加しました", "\(directory) を worktree にチェックアウトしました。")
+            case .notSparse:
+                actionError = ("この worktree はすべてチェックアウトされています", "sparse-checkout を使っていないので、PR のすべてのファイルがもう worktree にあります。")
+            }
+        } catch {
+            Log.review.error("adding a directory to the sparse-checkout of the worktree failed \(ref.repository, privacy: .public)#\(ref.number, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            actionError = ("ディレクトリを追加できませんでした", error.localizedDescription)
         }
     }
 
