@@ -5,6 +5,12 @@ nonisolated enum PrepareResult: Equatable, Sendable {
     case created, updated, upToDate
 }
 
+nonisolated enum SparseCheckoutAddResult: Equatable, Sendable {
+    case added
+    /// sparse-checkout でない worktree には、すべてのファイルがもうあるので何もしなかった
+    case notSparse
+}
+
 nonisolated enum WorktreeError: Error, Equatable {
     /// worktree に作業中の変更があるので head に移動しなかった (Claude が修正案を試している途中など)
     case dirty
@@ -128,6 +134,56 @@ nonisolated struct WorktreeManager: Sendable {
     static func isCommitSHA(_ text: String) -> Bool {
         (text.count == 40 || text.count == 64) && text.allSatisfy { $0.isASCII && $0.isHexDigit }
     }
+
+    /// sparse-checkout の worktree に、PR の head にあるディレクトリ (Claude に見せたい .github など) を足してチェックアウトする
+    func addSparseCheckoutDirectory(_ ref: PRRef, directory: String) async throws -> SparseCheckoutAddResult {
+        guard let normalized = Self.normalizedSparseDirectory(directory) else {
+            throw WorktreeError.failed("ディレクトリはリポジトリのルートからの相対パスで、改行や . や .. を含まないものにしてください: \(directory)")
+        }
+        let argv = config.location.shellArgv(script: Self.addSparseScript, arguments: [config.worktreePath(ref), normalized], interactive: false)
+        let result = try await runner.run(argv)
+        guard result.status == 0 else {
+            Log.worktree.error("add sparse-checkout directory failed ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) directory=\(normalized, privacy: .public) error=\(Self.message(result), privacy: .public)")
+            throw WorktreeError.failed(Self.message(result))
+        }
+        // ログインシェルが起動時に出力したものが前に混じっても、最後の行で判断する
+        let last = result.stdout.split(whereSeparator: \.isNewline).last.map(String.init)
+        Log.worktree.info("add sparse-checkout directory ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) directory=\(normalized, privacy: .public) result=\(last ?? "-", privacy: .public)")
+        switch last {
+        case "added": return .added
+        case "not-sparse": return .notSparse
+        default: throw WorktreeError.failed("sparse-checkout にディレクトリを追加した結果がわかりません: \(result.stdout.prefix(500))")
+        }
+    }
+
+    /// 前後の空白と `/` を除いた、リポジトリのルートからの相対パス (先頭の `/` はルートとみなす)。
+    /// sparse-checkout には 1 行に 1 つ渡すので改行を含むものと、worktree の外や曖昧な場所を指す `.` や `..` を含むものは nil
+    static func normalizedSparseDirectory(_ text: String) -> String? {
+        let path = text.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !path.isEmpty, !path.contains(where: \.isNewline),
+              !path.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
+        else { return nil }
+        return path
+    }
+
+    /// $1: worktree、$2: ディレクトリ。結果として最後に `added` か `not-sparse` を 1 行出力する。git の出力は stderr に回す
+    static let addSparseScript = #"""
+    set -e
+    if [ ! -e "$1/.git" ]; then
+      echo "worktree がまだありません。Claude のセッションの準備が終わると作られます" >&2
+      exit 1
+    fi
+    if [ "$(git -C "$1" config --bool core.sparseCheckout)" != true ]; then
+      echo not-sparse
+    # ないディレクトリを足しても何もチェックアウトされず成功してしまうので、先に確かめる
+    elif [ "$(git -C "$1" cat-file -t "HEAD:$2" 2>/dev/null)" != tree ]; then
+      echo "PR の head に $2 というディレクトリがありません" >&2
+      exit 1
+    else
+      printf '%s\n' "$2" | git -C "$1" sparse-checkout add --stdin >&2
+      echo added
+    fi
+    """#
 
     /// worktree (指摘ファイルを含む) と PR のディレクトリを消す。指摘ファイルも消えるので、確認は呼び出し側で行う
     func remove(_ ref: PRRef) async throws {

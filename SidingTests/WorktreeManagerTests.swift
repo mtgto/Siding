@@ -190,6 +190,31 @@ struct WorktreeManagerTests {
         #expect(!WorktreeManager.isCommitSHA(text))
     }
 
+    @Test(arguments: [(".github", ".github"), ("/.github/", ".github"), ("a/b", "a/b"), (" lib/my lib/ ", "lib/my lib")])
+    func normalizedSparseDirectoryIsRelativeToRoot(_ text: String, _ expected: String) {
+        #expect(WorktreeManager.normalizedSparseDirectory(text) == expected)
+    }
+
+    @Test(arguments: ["", " ", "/", "../x", "a/../b", "a\nb", "./a", "a//b"])
+    func normalizedSparseDirectoryRejectsOthers(_ text: String) {
+        #expect(WorktreeManager.normalizedSparseDirectory(text) == nil)
+    }
+
+    @Test func addSparseCheckoutDirectoryPassesNormalizedDirectoryAndReadsLastLine() async throws {
+        // ログインシェルの起動時の出力が前に混じる
+        let runner = FakeRunner(stdout: "Welcome to the pod\nnot-sparse\n")
+        #expect(try await WorktreeManager(config: config(), runner: runner).addSparseCheckoutDirectory(ref, directory: "/.github/") == .notSparse)
+        #expect(runner.calls == [["/bin/sh", "-lc", WorktreeManager.addSparseScript, "sh", "/Users/me/siding work/octo/app/pr-12/worktree", ".github"]])
+    }
+
+    @Test func addSparseCheckoutDirectoryRejectsParentWithoutRunningGit() async {
+        let runner = FakeRunner(stdout: "added\n")
+        await #expect(throws: WorktreeError.self) {
+            try await WorktreeManager(config: config(), runner: runner).addSparseCheckoutDirectory(ref, directory: "../x")
+        }
+        #expect(runner.calls.isEmpty)
+    }
+
     @Test func prepareRunsThroughLocationPrefix() async throws {
         let runner = FakeRunner(stdout: "up-to-date\n")
         let location = WorkspaceConfig.Location.kubernetes(context: "c", namespace: "n", pod: "p-0", container: nil)
@@ -416,6 +441,52 @@ struct WorktreeManagerTests {
 
         // 利用者のチェックアウトはすべてのファイルのまま
         #expect(try await fixture.sh("git -C \(fixture.q(fixture.repo)) config --bool core.sparseCheckout || true") != "true")
+    }
+
+    @Test func addsDirectoryToSparseRealWorktree() async throws {
+        let fixture = try await GitFixture()
+        defer { fixture.cleanUp() }
+        let ref = PRRef(owner: "octo", name: "app", number: 1)
+        let manager = WorktreeManager(config: fixture.config, runner: fixture.runner)
+        let worktree = fixture.config.worktreePath(ref)
+        _ = try await pushTree(fixture)
+        let head = try await fixture.sh("""
+        cd \(fixture.q(fixture.source))
+        mkdir -p .github/workflows && echo ci > .github/workflows/ci.yml
+        git add -A && git commit -q -m ci
+        git push -q -f origin HEAD:refs/pull/1/head
+        git rev-parse HEAD
+        """)
+        // worktree がまだない
+        await #expect(throws: WorktreeError.self) { try await manager.addSparseCheckoutDirectory(ref, directory: ".github") }
+
+        #expect(try await manager.prepare(ref, headSHA: head, directories: ["apps/web"]) == .created)
+        #expect(!FileManager.default.fileExists(atPath: worktree + "/.github/workflows/ci.yml"))
+        #expect(try await manager.addSparseCheckoutDirectory(ref, directory: ".github") == .added)
+        #expect(FileManager.default.fileExists(atPath: worktree + "/.github/workflows/ci.yml"))
+        // 作ったときに選んだディレクトリはそのままで、選んでいないものは増えない
+        #expect(FileManager.default.fileExists(atPath: worktree + "/apps/web/web.txt"))
+        #expect(!FileManager.default.fileExists(atPath: worktree + "/docs"))
+        #expect(try await fixture.sh("git -C \(fixture.q(worktree)) status --porcelain --untracked-files=no").isEmpty)
+
+        // PR の head にないディレクトリやファイルは足さない
+        await #expect(throws: WorktreeError.self) { try await manager.addSparseCheckoutDirectory(ref, directory: "missing") }
+        await #expect(throws: WorktreeError.self) { try await manager.addSparseCheckoutDirectory(ref, directory: "root.txt") }
+    }
+
+    @Test func addingDirectoryToFullRealWorktreeKeepsItFull() async throws {
+        let fixture = try await GitFixture()
+        defer { fixture.cleanUp() }
+        let ref = PRRef(owner: "octo", name: "app", number: 1)
+        let manager = WorktreeManager(config: fixture.config, runner: fixture.runner)
+        let worktree = fixture.config.worktreePath(ref)
+        let head = try await pushTree(fixture)
+        #expect(try await manager.prepare(ref, headSHA: head) == .created)
+
+        #expect(try await manager.addSparseCheckoutDirectory(ref, directory: "docs") == .notSparse)
+        // sparse-checkout にして、ほかのファイルを消したりしない
+        #expect(try checkedOutFiles(worktree).contains("lib/my lib/l.txt"))
+        #expect(try await fixture.sh("git -C \(fixture.q(worktree)) config --bool core.sparseCheckout || true") != "true")
     }
 
     @Test func copiesFilesWhoseParentIsCheckedOutBeforeSetup() async throws {
