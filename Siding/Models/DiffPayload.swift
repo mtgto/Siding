@@ -185,3 +185,26 @@ nonisolated struct LineRef: Encodable, Equatable, Sendable {
     let side: DiffSide
     let line: Int
 }
+
+/// 差分ビューで右クリックした行の範囲。Claude Code に「どこを見ているか」を伝える
+nonisolated struct CodeReference: Equatable, Sendable {
+    let path: String
+    let side: DiffSide
+    let lines: ClosedRange<Int>
+
+    /// Claude Code の入力欄に入れる文字列。claude は worktree (PR の head) で動いているので、
+    /// 変更後の行は `@パス#L10-12` でファイルを渡し、変更前の行は worktree の内容と合わないので言葉で伝える
+    var mention: String {
+        switch side {
+        case .right:
+            let quoted = path.contains(" ") ? "\"\(path)\"" : path
+            return "@\(quoted)#L\(lineText)"
+        case .left:
+            return "\(path) の変更前の L\(lineText)"
+        }
+    }
+
+    private var lineText: String {
+        lines.count == 1 ? "\(lines.lowerBound)" : "\(lines.lowerBound)-\(lines.upperBound)"
+    }
+}

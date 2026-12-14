@@ -25,6 +25,8 @@ final class DiffWebController {
     @ObservationIgnored var onEditComment: (String) -> Void = { _ in }
     /// 自分の未送信の返信の「削除」。引数はコメントの node ID
     @ObservationIgnored var onDeleteComment: (String) -> Void = { _ in }
+    /// 行を右クリックした。引数は右クリックした行 (選んだ範囲の中なら範囲全体)
+    @ObservationIgnored var onLineContextMenu: (CodeReference) -> Void = { _ in }
     private let receiver = MessageReceiver()
     private var isReady = false
     private var pending = PendingCalls<@MainActor () async -> Void>()
@@ -119,6 +121,12 @@ final class DiffWebController {
             if let id = message["commentId"] as? String { onDeleteComment(id) }
         case "copyPath":
             if let path = message["path"] as? String { NSPasteboard.general.copyString(path) }
+        case "lineContextMenu":
+            if let path = message["path"] as? String,
+               let side = (message["side"] as? String).flatMap(DiffSide.init(rawValue:)),
+               let start = message["start"] as? Int, let end = message["end"] as? Int, start <= end {
+                onLineContextMenu(CodeReference(path: path, side: side, lines: start...end))
+            }
         case "lineClicked":
             // 行の選択はフェーズ 3 (指摘) で使う。いまはログだけ
             Log.review.debug("line clicked \(String(describing: message), privacy: .public)")

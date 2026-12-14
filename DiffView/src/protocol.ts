@@ -77,6 +77,8 @@ export interface ViewOptions {
 export type OutgoingMessage =
   | { type: 'ready' }
   | { type: 'lineClicked'; path: string; side: 'LEFT' | 'RIGHT'; line: number }
+  /** 行を右クリックした。選択した範囲の中なら範囲全体、外ならその行だけ (start <= end) */
+  | { type: 'lineContextMenu'; path: string; side: 'LEFT' | 'RIGHT'; start: number; end: number }
   | { type: 'findingClicked'; id: string }
   | { type: 'findingAction'; id: string; action: FindingAction }
   | { type: 'setThreadResolved'; threadId: string; resolved: boolean }

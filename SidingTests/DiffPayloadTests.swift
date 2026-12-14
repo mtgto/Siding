@@ -129,4 +129,15 @@ struct DiffPayloadTests {
     @Test func fileLevelFindingHasNoPayload() {
         #expect(FindingPayload.from(finding(line: nil)) == nil)
     }
+
+    @Test func codeReferenceOnTheHeadSideIsAnAtMentionWithLines() {
+        #expect(CodeReference(path: "Siding/SidingApp.swift", side: .right, lines: 10...10).mention == "@Siding/SidingApp.swift#L10")
+        #expect(CodeReference(path: "a.rb", side: .right, lines: 10...12).mention == "@a.rb#L10-12")
+        #expect(CodeReference(path: "docs/a b.md", side: .right, lines: 3...3).mention == ##"@"docs/a b.md"#L3"##)
+    }
+
+    @Test func codeReferenceOnTheBaseSideIsNotAnAtMention() {
+        // worktree は head なので、変更前の行番号で @ を付けると違う行を渡してしまう
+        #expect(CodeReference(path: "a.rb", side: .left, lines: 4...5).mention == "a.rb の変更前の L4-5")
+    }
 }
