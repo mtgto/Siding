@@ -1,8 +1,9 @@
-import { File, FileDiff, type FileContents } from '@pierre/diffs';
+import { File, FileDiff, type FileContents, type SelectedLineRange } from '@pierre/diffs';
 import { getOrCreateWorkerPoolSingleton } from '@pierre/diffs/worker';
 import HighlightWorker from '@pierre/diffs/worker/worker.js?worker&inline';
 import { buildAnnotations, toFileAnnotations, type Annotation } from './annotations';
 import { renderFindings } from './findings';
+import { contextMenuRange, toSide } from './lineRange';
 import { inPageTargetIDs } from './links';
 import type { FilePayload, FindingPayload, LineRef, OutgoingMessage, ViewOptions } from './protocol';
 import { isSameFileContent } from './rerender';
@@ -36,6 +37,8 @@ const root = document.getElementById('root')!;
 /** 変更のあるファイルは差分 (FileDiff)、変更のないファイルは 1 つのファイル (File) で描く */
 type Viewer = FileDiff<Annotation, unknown> | File<Annotation, unknown>;
 let current: { instance: Viewer; file: FilePayload; container: HTMLElement } | null = null;
+/** 行番号をドラッグして選んだ範囲 (右クリックで Claude に範囲ごと伝える) */
+let selectedLines: SelectedLineRange | null = null;
 /** 描画を待っている、スクロールして強調する行 */
 let pendingReveal: { ref: LineRef; expanded: boolean } | null = null;
 /** 描き直しのあとに戻すスクロール位置 */
@@ -66,6 +69,7 @@ function restoreScroll() {
 function clear() {
   current?.instance.cleanUp();
   current = null;
+  selectedLines = null;
   pendingReveal = null;
   if (pendingScroll) clearTimeout(pendingScroll.timer);
   pendingScroll = null;
@@ -225,6 +229,12 @@ function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPa
   };
   const common = {
     stickyHeader: true,
+    enableLineSelection: true,
+    // 右クリックした行を getHoveredLine() で知るため、ポインタの行を追う
+    lineHoverHighlight: 'number' as const,
+    onLineSelected(range: SelectedLineRange | null) {
+      selectedLines = range;
+    },
     renderHeaderFilenameSuffix: () => renderCopyPathButton(file.path),
     onPostRender(_node: HTMLElement, _instance: unknown, phase: string) {
       if (phase === 'unmount') return;
@@ -319,6 +329,25 @@ document.addEventListener('click', (event) => {
     return;
   }
   post({ type: 'openURL', url: anchor.href });
+});
+
+function hoveredLine(instance: Viewer): { side: 'LEFT' | 'RIGHT'; line: number } | null {
+  if (instance instanceof FileDiff) {
+    const hovered = instance.getHoveredLine();
+    return hovered ? { side: toSide(hovered.side), line: hovered.lineNumber } : null;
+  }
+  // 1 つのファイルの表示 (File) は左右の行番号が同じなので、変更後の行として扱う
+  const hovered = instance.getHoveredLine();
+  return hovered ? { side: 'RIGHT', line: hovered.lineNumber } : null;
+}
+
+// 行の右クリックは Swift 側でメニューを出す (Claude に送る・コピー)。文字を選んでいるときは WebKit のメニュー (コピーなど) のまま
+document.addEventListener('contextmenu', (event) => {
+  if (!current || !window.getSelection()?.isCollapsed) return;
+  const clicked = hoveredLine(current.instance);
+  if (!clicked) return;
+  event.preventDefault();
+  post({ type: 'lineContextMenu', path: current.file.path, ...contextMenuRange(clicked, selectedLines) });
 });
 
 window.addEventListener('error', (event) => post({ type: 'error', message: String(event.message) }));

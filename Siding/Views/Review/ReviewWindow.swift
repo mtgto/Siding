@@ -328,6 +328,9 @@ struct ReviewWindow: View {
             web.onSetThreadResolved = { threadID, resolved in
                 Task { await setThreadResolved(threadID, resolved: resolved, in: session) }
             }
+            web.onLineContextMenu = { reference in
+                LineContextMenu.show(for: reference, claude: claude)
+            }
         }
         .sheet(isPresented: $isSubmitPresented) {
             if let findingList {
