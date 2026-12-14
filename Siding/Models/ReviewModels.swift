@@ -77,6 +77,10 @@ nonisolated struct PRDetail: Sendable, Equatable {
     let headSHA: String
     let isDraft: Bool
     var state: PRState = .open
+    /// レビューを依頼中の人 (レビューを送ると外れる)
+    var requestedReviewers: [String] = []
+    /// レビューを依頼中のチームの slug
+    var requestedTeams: [String] = []
 }
 
 nonisolated enum PRState: Sendable, Equatable {

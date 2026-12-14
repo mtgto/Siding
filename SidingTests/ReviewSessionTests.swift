@@ -86,6 +86,7 @@ private actor FakeDataSource: ReviewDataSource {
     func setCompare(_ result: Result<[FileChange], any Error>) { compareResult = result }
     func setLastReviewed(_ result: Result<String?, any Error>) { lastReviewedResult = result }
     func setDetail(_ detail: PRDetail) { detailResult = .success(detail) }
+    func setConversation(_ items: [ConversationItem]) { conversationItems = items }
     func viewedStates(_ ref: PRRef) async throws -> ViewedStates {
         viewedCalls += 1
         let result = viewedResult
@@ -144,6 +145,28 @@ struct ReviewSessionTests {
         #expect(session.files.map(\.path) == ["app/a.rb"])
         #expect(session.tree.first?.name == "app")
         #expect(session.selection == .overview)
+    }
+
+    @Test func mentionCandidatesPutTheAuthorFirstThenRequestedThenCommenters() async {
+        let source = FakeDataSource()
+        var detail = FakeDataSource.sampleDetail
+        detail.requestedReviewers = ["bob", "alice"]
+        detail.requestedTeams = ["core"]
+        await source.setDetail(detail)
+        let url = URL(string: "https://github.com")!
+        await source.setConversation([
+            ConversationItem(id: "1", authorLogin: "carol", bodyHTML: "", createdAt: .now, url: url, kind: .comment),
+            ConversationItem(id: "2", authorLogin: "github-actions[bot]", bodyHTML: "", createdAt: .now, url: url, kind: .comment),
+            ConversationItem(id: "3", authorLogin: "bob", bodyHTML: "", createdAt: .now, url: url, kind: .review(state: "COMMENTED")),
+        ])
+        let comment = ReviewComment(id: "c", authorLogin: "dave", bodyHTML: "", createdAt: .now, url: url, isPending: false)
+        await source.configure(threads: [
+            ReviewThread(id: "t", path: "a.rb", line: 1, originalLine: 1, diffSide: .right, isResolved: false, isOutdated: false,
+                         comments: [comment]),
+        ])
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(session.mentionCandidates == ["alice", "bob", "o/core", "carol", "dave"])
     }
 
     @Test func usesMergeBaseNotBaseBranchHeadForBaseContent() async {

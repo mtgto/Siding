@@ -269,24 +269,27 @@ struct ReviewWindow: View {
             if case .threadReply(let thread) = sheet {
                 ReplySheet(
                     title: "\(thread.comments.first?.authorLogin ?? "(不明)") のスレッドに返信", location: thread.locationLabel,
-                    initialText: nil,
+                    initialText: nil, mentionCandidates: session.mentionCandidates,
                     send: { body in try await replyToThread(thread.id, body: body, headSHA: session.detail?.headSHA ?? "") },
                     afterWrite: { await refreshAfterWrite(session) })
             } else if case .editComment(let commentID, let body, let title, let location) = sheet {
                 ReplySheet(
                     title: title, location: location, initialText: body, actionLabel: "更新する", appendsFooter: false,
+                    mentionCandidates: session.mentionCandidates,
                     send: { body in try await editPendingComment(commentID, body: body, in: session) },
                     afterWrite: { await refreshAfterWrite(session) })
             } else if let findingList {
                 switch sheet {
                 case .queue(let finding):
-                    QueueFindingSheet(list: findingList, finding: finding, headSHA: session.detail?.headSHA ?? "") {
+                    QueueFindingSheet(list: findingList, finding: finding, headSHA: session.detail?.headSHA ?? "",
+                                      mentionCandidates: session.mentionCandidates) {
                         await refreshAfterWrite(session)
                     }
                 case .dismiss(let finding):
                     DismissFindingSheet(finding: finding) { reason in findingList.dismiss(finding.id, reason: reason) }
                 case .reply(let decision, let draft):
-                    ReplySheet(list: findingList, decision: decision, draft: draft, headSHA: session.detail?.headSHA ?? "") {
+                    ReplySheet(list: findingList, decision: decision, draft: draft, headSHA: session.detail?.headSHA ?? "",
+                               mentionCandidates: session.mentionCandidates) {
                         await refreshAfterWrite(session)
                     }
                 case .threadReply, .editComment:
@@ -334,7 +337,9 @@ struct ReviewWindow: View {
         }
         .sheet(isPresented: $isSubmitPresented) {
             if let findingList {
-                SubmitReviewSheet(list: findingList, makeAPI: Self.makeAPI) { await load(session) }
+                SubmitReviewSheet(list: findingList, mentionCandidates: session.mentionCandidates, makeAPI: Self.makeAPI) {
+                    await load(session)
+                }
             }
         }
         .onChange(of: replyDraftThreadIDs) { _, ids in

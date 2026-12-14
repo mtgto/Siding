@@ -83,6 +83,17 @@ final class ReviewSession {
     private var viewedGeneration = 0
     var selection: ReviewItem = .overview
 
+    /// コメント欄から挿入できるメンション (`@` なし)。作者を先頭に、レビュー依頼中の人、チーム、会話やスレッドに書いた人の順。
+    /// bot は除く
+    var mentionCandidates: [String] {
+        let author = detail?.authorLogin.map { [$0] } ?? []
+        let teams = (detail?.requestedTeams ?? []).map { "\(ref.owner)/\($0)" }
+        let commenters = (conversation.map(\.authorLogin) + threads.flatMap { $0.comments.map(\.authorLogin) }).compactMap { $0 }
+        let ordered = author + (detail?.requestedReviewers ?? []) + teams + commenters
+        var seen = Set<String>()
+        return ordered.filter { !$0.hasSuffix("[bot]") && seen.insert($0).inserted }
+    }
+
     /// load のたびに呼んでデータソースを作り直す。設定でトークンを直したあと「再読み込み」で回復できるように。
     /// nil を返したらトークンが未設定
     private let makeDataSource: () -> (any ReviewDataSource)?

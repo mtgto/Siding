@@ -3,13 +3,16 @@ import SwiftUI
 /// pending review を (全体コメント付きで) 送信するシート
 struct SubmitReviewSheet: View {
     let list: FindingList
+    let mentionCandidates: [String]
     /// pending review のコメント数を取るのに使う。nil ならトークンが未設定
     let makeAPI: () -> (any PendingReviewAPI)?
     /// 送信できたあとに呼ぶ (シートを閉じてから)。スレッドと会話を取り直す
     let onSubmitted: () async -> Void
 
-    init(list: FindingList, makeAPI: @escaping () -> (any PendingReviewAPI)?, onSubmitted: @escaping () async -> Void) {
+    init(list: FindingList, mentionCandidates: [String], makeAPI: @escaping () -> (any PendingReviewAPI)?,
+         onSubmitted: @escaping () async -> Void) {
         self.list = list
+        self.mentionCandidates = mentionCandidates
         self.makeAPI = makeAPI
         self.onSubmitted = onSubmitted
         _event = State(initialValue: list.record.reviewDraft?.event ?? .comment)
@@ -41,7 +44,7 @@ struct SubmitReviewSheet: View {
                     .font(.callout)
                 Spacer()
                 if let summary = list.summary {
-                    Button("総評を挿入") { insert(summary.markdown) }
+                    Button("総評を挿入") { insert(summary.markdown, actionName: "総評を挿入") }
                         .controlSize(.small)
                         .disabled(list.isSubmitting)
                         .help("Claude の総評をカーソル位置に入れる")
@@ -72,6 +75,8 @@ struct SubmitReviewSheet: View {
                     .textSelection(.enabled)
             }
             HStack {
+                MentionMenu(candidates: mentionCandidates) { insert($0, actionName: "メンションを挿入") }
+                    .disabled(list.isSubmitting)
                 if list.isSubmitting { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("閉じる", role: .cancel) {
@@ -99,24 +104,8 @@ struct SubmitReviewSheet: View {
         return hasBody || (pendingCount ?? 0) > 0
     }
 
-    /// カーソル位置 (範囲を選んでいればそれを置き換える。カーソルがなければ末尾) に入れ、カーソルを入れた文の後ろへ動かす
-    private func insert(_ text: String) {
-        let range: Range<String.Index> =
-            if case .selection(let range) = bodySelection?.indices { range } else { reviewBody.endIndex..<reviewBody.endIndex }
-        let offset = reviewBody.distance(from: reviewBody.startIndex, to: range.lowerBound) + text.count
-        var body = reviewBody
-        body.replaceSubrange(range, with: text)
-        replaceBody(with: body, actionName: "総評を挿入")
-        bodySelection = TextSelection(insertionPoint: body.index(body.startIndex, offsetBy: offset))
-    }
-
-    /// 本文を差し替え、Cmd+Z で戻せるようにする (TextEditor はバインディング経由の変更を取り消し履歴に積まない)
-    private func replaceBody(with body: String, actionName: String) {
-        let previous = reviewBody
-        reviewBody = body
-        guard let undoManager else { return }
-        undoManager.registerUndo(withTarget: undoManager) { _ in replaceBody(with: previous, actionName: actionName) }
-        undoManager.setActionName(actionName)
+    private func insert(_ text: String, actionName: String) {
+        TextInsertion.insert(text, into: $reviewBody, selection: $bodySelection, undoManager: undoManager, actionName: actionName)
     }
 
     private func loadPendingCount() async {
