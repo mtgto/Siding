@@ -5,11 +5,14 @@ import os
 /// worktree が残っている PR (レビュー中の PR) の一覧。記録は持たず、置き場所ごとの作業ディレクトリを調べて作る
 @Observable
 final class ReviewWorktreeStore {
+    /// PR ごとに 1 つ。同じリポジトリの置き場所が作業ディレクトリを共有していると (Pod ごとの設定など)、
+    /// 1 つの worktree がどの置き場所からも見えるので、置き場所ではなく PR で分ける
     struct Entry: Identifiable, Hashable {
         let ref: PRRef
-        let location: WorkspaceConfig
+        /// worktree が見つかった置き場所 (名前順)。1 つ以上
+        let locations: [WorkspaceConfig]
 
-        var id: String { "\(location.id.uuidString)/\(ref.number)" }
+        var id: PRRef { ref }
     }
 
     /// リポジトリ順、同じリポジトリでは新しい PR が先
@@ -68,23 +71,27 @@ final class ReviewWorktreeStore {
             for await scan in group { scans.append(scan) }
             return scans
         }
-        var found: [Entry] = []
+        var found: [PRRef: [WorkspaceConfig]] = [:]
         var errors: [String] = []
         for (config, result) in scans {
             switch result {
             case .success(let numbers):
-                found += numbers.compactMap { number in PRRef(repository: config.repository, number: number).map { Entry(ref: $0, location: config) } }
+                for ref in numbers.compactMap({ PRRef(repository: config.repository, number: $0) }) {
+                    found[ref, default: []].append(config)
+                }
             case .failure(let error):
                 Log.store.error("review worktrees scan failed repository=\(config.repository, privacy: .public) location=\(config.name, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
                 errors.append("\(config.repository) (\(config.name)): \(error.localizedDescription)")
             }
         }
         guard mine == generation else { return }
-        entries = found.sorted { ($0.ref.repository, -$0.ref.number, $0.location.name) < ($1.ref.repository, -$1.ref.number, $1.location.name) }
+        entries = found
+            .map { Entry(ref: $0.key, locations: $0.value.sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }) }
+            .sorted { ($0.ref.repository, -$0.ref.number) < ($1.ref.repository, -$1.ref.number) }
 
         if let token = loadToken(), !found.isEmpty {
             do {
-                let summaries = try await loadSummaries(token, found.map(\.ref))
+                let summaries = try await loadSummaries(token, Array(found.keys))
                 guard mine == generation else { return }
                 self.summaries = summaries
             } catch {
@@ -97,12 +104,15 @@ final class ReviewWorktreeStore {
         isLoading = false
     }
 
-    /// worktree と指摘ファイルを消す。指摘ファイルも消えるので、確認は呼び出し側で行う。
+    /// worktree と指摘ファイルを、見つかったすべての置き場所で消す。指摘ファイルも消えるので、確認は呼び出し側で行う。
+    /// 作業ディレクトリを共有する置き場所では、2 つ目からは消したあとを消すことになるが、`removeScript` はそれでも成功する。
     /// レビューウィンドウを開いている PR や削除中のものは何もしない
     func delete(_ entry: Entry) async throws {
         guard !openRefs.contains(entry.ref), deleting.insert(entry.id).inserted else { return }
         defer { deleting.remove(entry.id) }
-        try await WorktreeManager(config: entry.location, runner: runner).remove(entry.ref)
+        for location in entry.locations {
+            try await WorktreeManager(config: location, runner: runner).remove(entry.ref)
+        }
         entries.removeAll { $0.id == entry.id }
         // 消す前に始まった refresh は消した worktree を数えているので、調べ直して古い結果を捨てる
         if isLoading {
