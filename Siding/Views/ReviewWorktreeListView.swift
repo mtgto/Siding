@@ -124,7 +124,7 @@ struct ReviewWorktreeListView: View {
 
     private func openReview(_ entry: Entry) {
         guard !store.deleting.contains(entry.id) else { return }
-        Log.review.info("opening a pull request in review \(entry.ref.repository, privacy: .public)#\(entry.ref.number, privacy: .public) location=\(entry.location.name, privacy: .public)")
+        Log.review.info("opening a pull request in review \(entry.ref.repository, privacy: .public)#\(entry.ref.number, privacy: .public) locations=\(entry.locationNames, privacy: .public)")
         openWindow(value: entry.ref)
     }
 
@@ -150,8 +150,12 @@ struct ReviewWorktreeListView: View {
     }
 
     private func reference(_ entry: Entry) -> String {
-        "\(entry.ref.repository)#\(entry.ref.number) (\(entry.location.name))"
+        "\(entry.ref.repository)#\(entry.ref.number) (\(entry.locationNames))"
     }
+}
+
+private extension ReviewWorktreeStore.Entry {
+    var locationNames: String { locations.map(\.name).joined(separator: ", ") }
 }
 
 private struct ReviewWorktreeRow: View {
@@ -171,7 +175,7 @@ private struct ReviewWorktreeRow: View {
                     PRStateBadge(state: state)
                 }
                 Text(verbatim: reference)
-                Text(entry.location.name)
+                Text(entry.locationNames)
                 Spacer()
                 if isWindowOpen {
                     Image(systemName: "macwindow")

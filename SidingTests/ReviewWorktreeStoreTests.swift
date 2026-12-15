@@ -53,10 +53,37 @@ struct ReviewWorktreeStoreTests {
             PRRef(owner: "octo", name: "app", number: 3),
             PRRef(owner: "octo", name: "lib", number: 7),
         ])
-        #expect(store.entries.map(\.location.id) == [app.id, app.id, lib.id])
+        #expect(store.entries.map { $0.locations.map(\.id) } == [[app.id], [app.id], [lib.id]])
         #expect(store.lastError == nil)
         #expect(!store.isLoading)
         #expect(store.summaries.isEmpty)
+    }
+
+    @Test func prInSeveralLocationsIsOneEntry() async {
+        // 同じリポジトリを Pod ごとに設定し、Pod どうしが作業ディレクトリを共有していると、同じ worktree がどちらの Pod からも見える
+        let foo = WorkspaceConfig(
+            name: "foo-0", repository: "octo/lib", location: .kubernetes(context: "c", namespace: "n", pod: "foo-0", container: nil),
+            repositoryPath: "/r/lib/foo", workRoot: "/w2", setupCommand: nil)
+        let runner = ScriptedRunner(["/w2/octo/lib": listed("pr 7\npr 9\ndone\n")])
+        let store = makeStore([lib, foo], runner: runner)
+        await store.refresh()
+        #expect(store.entries.map(\.ref) == [PRRef(owner: "octo", name: "lib", number: 9), PRRef(owner: "octo", name: "lib", number: 7)])
+        #expect(store.entries.map { $0.locations.map(\.name) } == [["Pod", "foo-0"], ["Pod", "foo-0"]])
+    }
+
+    @Test func deleteRemovesWorktreeInEveryLocation() async throws {
+        let foo = WorkspaceConfig(
+            name: "foo-0", repository: "octo/lib", location: .kubernetes(context: "c", namespace: "n", pod: "foo-0", container: nil),
+            repositoryPath: "/r/lib/foo", workRoot: "/w2", setupCommand: nil)
+        let runner = ScriptedRunner(["/w2/octo/lib": listed("pr 7\ndone\n")])
+        let store = makeStore([lib, foo], runner: runner)
+        await store.refresh()
+        let entry = try #require(store.entries.first)
+
+        try await store.delete(entry)
+        let removals = runner.calls.filter { $0.last == "/w2/octo/lib/pr-7" }
+        #expect(removals.map { $0[$0.firstIndex(of: "exec")! + 2] } == ["p-0", "foo-0"])
+        #expect(store.entries.isEmpty)
     }
 
     @Test func failingLocationStillShowsOthers() async {
