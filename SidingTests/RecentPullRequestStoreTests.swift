@@ -4,10 +4,7 @@ import Testing
 
 struct RecentPullRequestStoreTests {
     private func makeDefaults() -> UserDefaults {
-        let suite = "RecentPullRequestStoreTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        return defaults
+        temporaryDefaults()
     }
 
     private func ref(_ number: Int) -> PRRef { PRRef(owner: "o", name: "r", number: number) }

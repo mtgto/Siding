@@ -6,10 +6,7 @@ struct WorkspaceConfigTests {
     private let ref = PRRef(owner: "octo", name: "app", number: 12)
 
     private func makeDefaults() -> UserDefaults {
-        let suite = "WorkspaceConfigTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        return defaults
+        temporaryDefaults()
     }
 
     @Test func pathsAreUnderWorkRootOutsideRepository() {

@@ -7,8 +7,8 @@ struct SandboxMigrationTests {
         let root = FileManager.default.temporaryDirectory.appending(path: "SandboxMigrationTests-\(UUID().uuidString)")
         var container: URL { root.appending(path: "Containers/net.mtgto.Siding/Data") }
         var appSupport: URL { root.appending(path: "Application Support") }
-        let suite = "SandboxMigrationTests-\(UUID().uuidString)"
-        var defaults: UserDefaults { UserDefaults(suiteName: suite)! }
+        /// 絶対パスの suite 名で、~/Library/Preferences ではなく root の中に保存する
+        var defaults: UserDefaults { UserDefaults(suiteName: root.appending(path: "defaults").path)! }
 
         func writeContainerPreferences(_ values: [String: Any]) throws {
             let dir = container.appending(path: "Library/Preferences")
@@ -29,7 +29,6 @@ struct SandboxMigrationTests {
 
         func cleanUp() {
             try? FileManager.default.removeItem(at: root)
-            UserDefaults().removePersistentDomain(forName: suite)
         }
     }
 
