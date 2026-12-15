@@ -55,7 +55,9 @@ struct FindingsListViewSnapshotTests {
                 ],
                 [
                     "id": "f2", "severity": "nits", "path": "Siding/Views/ContentView.swift", "line": 8,
-                    "title": "未使用の import", "body": "Combine を使っていません",
+                    // 2 行に収まらないタイトル (省略されても ID が見えること)
+                    "title": "Combine を import しているが使っていないので消し、同じように使っていない import がほかのビューにも残っていないかを確かめてほしい",
+                    "body": "Combine を使っていません",
                 ],
             ],
         ]

@@ -259,7 +259,8 @@ private struct FindingSummary: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 SeverityBadge(severity: finding.severity)
-                Text(titleWithID: finding)
+                FindingIDLabel(id: finding.id)
+                Text(finding.title)
                     .lineLimit(isExpanded ? nil : 2)
                     .fixedSize(horizontal: false, vertical: isExpanded)
             }
@@ -377,7 +378,8 @@ private struct DecidedRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         SeverityBadge(severity: decision.finding.severity)
-                        Text(titleWithID: decision.finding)
+                        FindingIDLabel(id: decision.finding.id)
+                        Text(decision.finding.title)
                             .lineLimit(isExpanded ? nil : 2)
                             .fixedSize(horizontal: false, vertical: isExpanded)
                     }
@@ -480,14 +482,19 @@ private struct ProblemBanner: View {
     }
 }
 
-extension Text {
-    /// タイトルの後ろに指摘の ID (f1 など) を薄く付ける (GitHub の「タイトル #123」と同じ並び)。
-    /// Claude と相談するときに指摘を指せるようにする。1 つの Text にして、タイトルが折り返しても ID が末尾に続くようにする
-    init(titleWithID finding: Finding) {
-        let id = Text(verbatim: finding.id)
+/// 指摘の ID (f1 など)。Claude と相談するときに指摘を指せるようにする。
+/// タイトルが省略されても見えるようにタイトルの前に置き、塗りの SeverityBadge と区別できるように枠線だけにする
+struct FindingIDLabel: View {
+    let id: String
+
+    var body: some View {
+        Text(verbatim: id)
             .font(.caption.monospaced())
             .foregroundStyle(.secondary)
-        self.init("\(finding.title) \(id)")
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(.tertiary) }
+            .fixedSize()
     }
 }
 
