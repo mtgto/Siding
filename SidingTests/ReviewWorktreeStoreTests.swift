@@ -59,6 +59,17 @@ struct ReviewWorktreeStoreTests {
         #expect(store.summaries.isEmpty)
     }
 
+    @Test func prInSeveralLocationsIsOneEntry() async {
+        // 同じリポジトリを Pod ごとに設定し、Pod どうしが作業ディレクトリを共有していると、同じ worktree がどちらの Pod からも見える
+        let foo = WorkspaceConfig(
+            name: "foo-0", repository: "octo/lib", location: .kubernetes(context: "c", namespace: "n", pod: "foo-0", container: nil),
+            repositoryPath: "/r/lib/foo", workRoot: "/w2", setupCommand: nil)
+        let runner = ScriptedRunner(["/w2/octo/lib": listed("pr 7\npr 9\ndone\n")])
+        let store = makeStore([lib, foo], runner: runner)
+        await store.refresh()
+        #expect(store.entries.map(\.ref) == [PRRef(owner: "octo", name: "lib", number: 9), PRRef(owner: "octo", name: "lib", number: 7)])
+    }
+
     @Test func failingLocationStillShowsOthers() async {
         let runner = ScriptedRunner([
             "/w1/octo/app": listed("pr 3\ndone\n"),
