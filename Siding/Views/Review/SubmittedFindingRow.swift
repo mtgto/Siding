@@ -26,7 +26,8 @@ struct SubmittedFindingRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     SeverityBadge(severity: decision.finding.severity)
-                    Text(titleWithID: decision.finding)
+                    FindingIDLabel(id: decision.finding.id)
+                    Text(decision.finding.title)
                         .lineLimit(isExpanded ? nil : 2)
                         .fixedSize(horizontal: false, vertical: isExpanded)
                 }
