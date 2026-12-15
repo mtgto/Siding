@@ -29,10 +29,7 @@ struct ClaudePaneTests {
     private let config = WorkspaceConfig(repository: "octo/app", location: .local, repositoryPath: "/src/app", workRoot: "/w", setupCommand: nil)
 
     private func makeSessions() -> ClaudeSessionStore {
-        let suite = "ClaudePaneTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        return ClaudeSessionStore(defaults: defaults)
+        ClaudeSessionStore(defaults: temporaryDefaults())
     }
 
     /// テスト用の pane。起動したターミナルを `terminals` に積む

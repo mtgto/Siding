@@ -19,10 +19,7 @@ struct ClaudeLauncherTests {
     }
 
     private func makeDefaults() -> UserDefaults {
-        let suite = "ClaudeLauncherTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        return defaults
+        temporaryDefaults()
     }
 
     @Test func firstLaunchUsesSessionIDAndInitialPrompt() {

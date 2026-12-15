@@ -43,7 +43,7 @@ struct NotificationsTests {
     }
 
     @Test func sinceDefaultsTo30DaysAndIsOverridable() throws {
-        let defaults = try #require(UserDefaults(suiteName: "SidingTests-\(UUID())"))
+        let defaults = temporaryDefaults()
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         #expect(NotificationsClient.since(defaults: defaults, now: now) == now.addingTimeInterval(-30 * 86400))
         defaults.set(7, forKey: NotificationsClient.sinceDaysKey)
