@@ -39,6 +39,16 @@ struct ReviewClientDecodingTests {
         #expect(detail.headSHA == "head456")
     }
 
+    @Test func parsesDetailRequestedReviewersAndTeams() throws {
+        let json = #"""
+        {"title":"t","html_url":"https://github.com/o/r/pull/1","base":{"ref":"main","sha":"a"},"head":{"ref":"f","sha":"b"},
+         "requested_reviewers":[{"login":"bob"}],"requested_teams":[{"slug":"core","name":"Core"}]}
+        """#
+        let detail = try ReviewClient.parseDetail(Data(json.utf8))
+        #expect(detail.requestedReviewers == ["bob"])
+        #expect(detail.requestedTeams == ["core"])
+    }
+
     @Test func parsesDetailWithoutBody() throws {
         let json = #"""
         {"title":"t","body_html":null,"user":null,"html_url":"https://github.com/o/r/pull/1",

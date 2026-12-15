@@ -153,7 +153,9 @@ nonisolated struct ReviewClient: Sendable {
         return PRDetail(title: raw.title, bodyHTML: raw.bodyHTML ?? "", authorLogin: raw.user?.login, htmlURL: raw.htmlURL,
                         baseRef: raw.base.ref, headRef: raw.head.ref, baseSHA: raw.base.sha, headSHA: raw.head.sha,
                         isDraft: raw.draft ?? false,
-                        state: raw.state == "closed" ? (raw.merged == true ? .merged : .closed) : .open)
+                        state: raw.state == "closed" ? (raw.merged == true ? .merged : .closed) : .open,
+                        requestedReviewers: raw.requestedReviewers?.map(\.login) ?? [],
+                        requestedTeams: raw.requestedTeams?.map(\.slug) ?? [])
     }
 
     static func parseMergeBase(_ data: Data) throws -> String {
@@ -318,11 +320,17 @@ private nonisolated struct RawDetail: Decodable, Sendable {
     let merged: Bool?
     let base: Ref
     let head: Ref
+    let requestedReviewers: [RawUser]?
+    let requestedTeams: [Team]?
+
+    struct Team: Decodable, Sendable { let slug: String }
 
     enum CodingKeys: String, CodingKey {
         case title, user, draft, state, merged, base, head
         case bodyHTML = "body_html"
         case htmlURL = "html_url"
+        case requestedReviewers = "requested_reviewers"
+        case requestedTeams = "requested_teams"
     }
 }
 
