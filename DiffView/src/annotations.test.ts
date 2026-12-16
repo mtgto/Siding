@@ -7,7 +7,7 @@ function thread(id: string, side: 'LEFT' | 'RIGHT', line: number | null): Thread
   return { id, side, line, isResolved: false, isOutdated: line == null, canResolve: true, hasReplyDraft: false, comments: [] };
 }
 
-function finding(id: string, side: 'LEFT' | 'RIGHT', line: number, startLine: number | null = null): FindingPayload {
+function finding(id: string, side: 'LEFT' | 'RIGHT', line: number | null, startLine: number | null = null): FindingPayload {
   return {
     id,
     severity: 'must',
@@ -58,13 +58,39 @@ test('groups threads on the same side and line into one annotation', () => {
 
 test('puts outdated threads at the top of the file on the additions side', () => {
   const annotations = buildAnnotations(file({ outdatedThreads: [thread('o', 'RIGHT', null)] }), []);
-  assert.deepEqual([annotations[0].side, annotations[0].lineNumber, annotations[0].metadata?.kind], ['additions', 0, 'outdated']);
+  assert.deepEqual([annotations[0].side, annotations[0].lineNumber, annotations[0].metadata?.kind], ['additions', 0, 'file']);
 });
 
 test('puts outdated threads of a deleted file on the deletions side so that they are shown', () => {
   // @pierre/diffs は削除されたファイルでは additions 側のファイル先頭の注釈を描かない
   const annotations = buildAnnotations(file({ headContent: null, outdatedThreads: [thread('o', 'RIGHT', null)] }), []);
   assert.deepEqual([annotations[0].side, annotations[0].lineNumber], ['deletions', 0]);
+});
+
+test('puts a finding on the whole file at the top of the file', () => {
+  // side は行があるときだけ意味を持つ。LEFT でもファイルの先頭に出す
+  const annotations = buildAnnotations(file({}), [finding('f1', 'LEFT', null), finding('f2', 'RIGHT', 1)]);
+  assert.deepEqual(
+    annotations.map((a) => [a.side, a.lineNumber, a.metadata.kind, a.metadata.findings.map((f) => f.id)]),
+    [
+      ['additions', 0, 'file', ['f1']],
+      ['additions', 1, 'line', ['f2']],
+    ],
+  );
+});
+
+test('puts a finding on a whole deleted file on the deletions side so that it is shown', () => {
+  const annotations = buildAnnotations(file({ headContent: null }), [finding('f1', 'RIGHT', null)]);
+  assert.deepEqual(
+    annotations.map((a) => [a.side, a.lineNumber]),
+    [['deletions', 0]],
+  );
+});
+
+test('shares one annotation between outdated threads and findings on the whole file', () => {
+  const annotations = buildAnnotations(file({ outdatedThreads: [thread('o', 'RIGHT', null)] }), [finding('f1', 'RIGHT', null)]);
+  assert.equal(annotations.length, 1);
+  assert.deepEqual([annotations[0].metadata.threads.map((t) => t.id), annotations[0].metadata.findings.map((f) => f.id)], [['o'], ['f1']]);
 });
 
 test('merges a thread and a finding on the same line into one annotation', () => {
@@ -101,6 +127,7 @@ test('a file without changes merges both sides of a line into one annotation', (
     buildAnnotations(file({ threads: [thread('t', 'RIGHT', 3)], outdatedThreads: [thread('o', 'RIGHT', null)] }), [
       finding('left', 'LEFT', 3),
       finding('right', 'RIGHT', 5),
+      finding('whole', 'RIGHT', null),
     ]),
   );
   assert.deepEqual(
@@ -108,10 +135,10 @@ test('a file without changes merges both sides of a line into one annotation', (
       lineNumber,
       kind: metadata.kind,
       threads: metadata.threads.map((thread) => thread.id),
-      findings: metadata.kind === 'line' ? metadata.findings.map((finding) => finding.id) : [],
+      findings: metadata.findings.map((finding) => finding.id),
     })),
     [
-      { lineNumber: 0, kind: 'outdated', threads: ['o'], findings: [] },
+      { lineNumber: 0, kind: 'file', threads: ['o'], findings: ['whole'] },
       { lineNumber: 3, kind: 'line', threads: ['t'], findings: ['left'] },
       { lineNumber: 5, kind: 'line', threads: [], findings: ['right'] },
     ],

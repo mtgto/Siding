@@ -122,7 +122,7 @@ nonisolated struct FilePayload: Encodable, Equatable, Sendable {
     }
 }
 
-/// 差分ビューに出す未決の指摘のカード。行のある指摘だけ渡す
+/// 差分ビューに出す未決の指摘のカード。ファイル全体への指摘 (`line` がない) はファイルの先頭に出る
 nonisolated struct FindingPayload: Encodable, Equatable, Sendable {
     /// 修正案を試させた進み具合 (DiffView/src/protocol.ts の FixProgress)
     enum FixProgress: String, Encodable, Sendable {
@@ -133,7 +133,7 @@ nonisolated struct FindingPayload: Encodable, Equatable, Sendable {
     let severity: Finding.Severity
     let title: String
     let side: DiffSide
-    let line: Int
+    let line: Int?
     let startLine: Int?
     let body: String
     let suggestion: String?
@@ -162,11 +162,9 @@ nonisolated struct FindingPayload: Encodable, Equatable, Sendable {
         try container.encode(canAskClaude, forKey: .canAskClaude)
     }
 
-    /// ファイル全体への指摘 (`line` がない) は差分の行に付けられないので nil
     static func from(
         _ finding: Finding, fixProgress: FindingList.FixProgress = .none, isStale: Bool = false, canAskClaude: Bool = false
-    ) -> FindingPayload? {
-        guard let line = finding.line else { return nil }
+    ) -> FindingPayload {
         let progress: FixProgress = switch fixProgress {
         case .none: .none
         case .requested: .requested
@@ -175,7 +173,7 @@ nonisolated struct FindingPayload: Encodable, Equatable, Sendable {
         case .failed: .failed
         }
         return FindingPayload(id: finding.id, severity: finding.severity, title: finding.title, side: finding.side,
-                              line: line, startLine: finding.startLine, body: finding.body, suggestion: finding.suggestion,
+                              line: finding.line, startLine: finding.startLine, body: finding.body, suggestion: finding.suggestion,
                               verified: finding.verified, fixProgress: progress, isStale: isStale, canAskClaude: canAskClaude)
     }
 }

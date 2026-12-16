@@ -40,14 +40,14 @@ export interface FilePayload {
 /** 修正案を試させた進み具合 (Swift の FindingList.FixProgress) */
 export type FixProgress = 'none' | 'requested' | 'trying' | 'verified' | 'failed';
 
-/** 差分の行に付ける未決の指摘 (行のある指摘だけ) */
+/** 差分に付ける未決の指摘 */
 export interface FindingPayload {
   id: string;
   severity: 'must' | 'ask' | 'nits';
   title: string;
   side: 'LEFT' | 'RIGHT';
-  /** 範囲の指摘では最後の行 */
-  line: number;
+  /** 範囲の指摘では最後の行。ファイル全体への指摘は null */
+  line: number | null;
   startLine: number | null;
   body: string;
   suggestion: string | null;

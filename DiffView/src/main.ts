@@ -18,6 +18,7 @@ declare global {
       setOptions(options: ViewOptions): void;
       setFindings(findings: FindingPayload[]): void;
       revealLine(ref: LineRef): void;
+      scrollToTop(): void;
     };
     webkit?: { messageHandlers?: { siding?: { postMessage(message: unknown): void } } };
   }
@@ -112,7 +113,7 @@ function renderCopyPathButton(path: string): HTMLButtonElement {
   return button;
 }
 
-function renderLineAnnotation(threads: Annotation['threads'], findings: FindingPayload[]): HTMLElement {
+function renderAnnotationContent({ kind, threads, findings }: Annotation): HTMLElement {
   const container = document.createElement('div');
   if (findings.length > 0) {
     container.appendChild(
@@ -123,7 +124,9 @@ function renderLineAnnotation(threads: Annotation['threads'], findings: FindingP
       ),
     );
   }
-  if (threads.length > 0) container.appendChild(renderThreads(threads, threadHandlers));
+  if (threads.length > 0) {
+    container.appendChild(kind === 'file' ? renderOutdatedThreads(threads, threadHandlers) : renderThreads(threads, threadHandlers));
+  }
   return container;
 }
 
@@ -221,12 +224,7 @@ function renderFile(file: FilePayload, options: ViewOptions, findings: FindingPa
     return;
   }
 
-  const renderAnnotation = ({ metadata }: { metadata?: Annotation }) => {
-    if (!metadata) return undefined;
-    return metadata.kind === 'outdated'
-      ? renderOutdatedThreads(metadata.threads, threadHandlers)
-      : renderLineAnnotation(metadata.threads, metadata.findings);
-  };
+  const renderAnnotation = ({ metadata }: { metadata?: Annotation }) => (metadata ? renderAnnotationContent(metadata) : undefined);
   const common = {
     stickyHeader: true,
     enableLineSelection: true,
@@ -312,6 +310,11 @@ window.siding = {
   },
   revealLine(ref) {
     revealLine(ref);
+  },
+  scrollToTop() {
+    pendingReveal = null;
+    if (pendingScroll) pendingScroll.y = 0;
+    window.scrollTo(0, 0);
   },
 };
 

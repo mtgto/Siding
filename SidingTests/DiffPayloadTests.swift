@@ -103,7 +103,7 @@ struct DiffPayloadTests {
     }
 
     @Test func encodesFindingWithNullStartLine() throws {
-        let payload = try #require(FindingPayload.from(finding(line: 7)))
+        let payload = FindingPayload.from(finding(line: 7))
         let json = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
         #expect(json.contains(#""startLine":null"#))
         #expect(json.contains(#""line":7"#))
@@ -119,15 +119,16 @@ struct DiffPayloadTests {
     }
 
     @Test func payloadCarriesProgressAndFlags() throws {
-        let payload = try #require(FindingPayload.from(
-            finding(line: 7), fixProgress: .trying(since: .now), isStale: true, canAskClaude: true))
+        let payload = FindingPayload.from(
+            finding(line: 7), fixProgress: .trying(since: .now), isStale: true, canAskClaude: true)
         #expect(payload.fixProgress == .trying)
         #expect(payload.isStale)
         #expect(payload.canAskClaude)
     }
 
-    @Test func fileLevelFindingHasNoPayload() {
-        #expect(FindingPayload.from(finding(line: nil)) == nil)
+    @Test func encodesFindingOnTheWholeFileWithNullLine() throws {
+        let json = String(decoding: try JSONEncoder().encode(FindingPayload.from(finding(line: nil))), as: UTF8.self)
+        #expect(json.contains(#""line":null"#))
     }
 
     @Test func codeReferenceOnTheHeadSideIsAnAtMentionWithLines() {

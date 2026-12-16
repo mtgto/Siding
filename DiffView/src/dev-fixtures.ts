@@ -39,7 +39,7 @@ function thread(id: string, side: 'LEFT' | 'RIGHT', line: number | null, overrid
   };
 }
 
-function finding(id: string, side: 'LEFT' | 'RIGHT', line: number, overrides: Partial<FindingPayload> = {}): FindingPayload {
+function finding(id: string, side: 'LEFT' | 'RIGHT', line: number | null, overrides: Partial<FindingPayload> = {}): FindingPayload {
   return {
     id,
     severity: 'must',
@@ -47,7 +47,7 @@ function finding(id: string, side: 'LEFT' | 'RIGHT', line: number, overrides: Pa
     side,
     line,
     startLine: null,
-    body: `指摘 ${id} の本文 (${side} ${line} 行目)`,
+    body: `指摘 ${id} の本文 (${line == null ? 'ファイル全体' : `${side} ${line} 行目`})`,
     suggestion: null,
     verified: null,
     fixProgress: 'none',
@@ -84,15 +84,21 @@ export const fixtures: Fixture[] = [
     reveal: { side: 'RIGHT', line: 30 },
   },
   {
-    name: '追加したファイル',
-    file: file({ baseContent: null }),
-    findings: [finding('f1', 'RIGHT', 5)],
+    name: '変更のあるファイル (ファイル全体への指摘と古いスレッド)',
+    file: file({ outdatedThreads: [thread('o1', 'RIGHT', null)] }),
+    findings: [finding('f1', 'RIGHT', null), finding('f2', 'LEFT', null, { severity: 'ask' }), finding('f3', 'RIGHT', 10)],
     reveal: null,
   },
   {
-    name: '削除したファイル (古いスレッドあり)',
+    name: '追加したファイル',
+    file: file({ baseContent: null }),
+    findings: [finding('f1', 'RIGHT', 5), finding('f2', 'RIGHT', null)],
+    reveal: null,
+  },
+  {
+    name: '削除したファイル (ファイル全体への指摘と古いスレッド)',
     file: file({ headContent: null, outdatedThreads: [thread('o1', 'RIGHT', null)] }),
-    findings: [],
+    findings: [finding('f1', 'RIGHT', null)],
     reveal: null,
   },
   {
@@ -110,7 +116,7 @@ export const fixtures: Fixture[] = [
   {
     name: '名前を変えただけのファイル',
     file: file({ path: 'src/renamed.ts', previousPath: 'src/original.ts', baseContent: base, headContent: base, isUnchanged: true }),
-    findings: [finding('f1', 'RIGHT', 12)],
+    findings: [finding('f1', 'RIGHT', 12), finding('f2', 'RIGHT', null)],
     reveal: null,
   },
 ];
