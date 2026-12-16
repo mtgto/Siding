@@ -3,6 +3,7 @@
 自分専用の GitHub PR レビュー用 macOS アプリ (macOS 26+)。
 
 - 自分の PR / 自分にレビュー依頼された PR を更新日時の降順で一覧表示
+- レビューした PR も Approve するまで「あなた宛て」に残し、自分の番である理由 (返信 / 修正あり / コメントあり) か「相手待ち」を出す。相手待ちは下に並べる
 - 未読は GitHub Notifications API で判定 (github.com 上の既読と同期)
 - PR はアプリ内 WebView (WebKit for SwiftUI) で表示
 - 一覧に出ない PR (クローズ済み、監視していないリポジトリ) も、ファイルメニューの「URL から PR を開く…」(⇧⌘O) で URL か `owner/name#番号` を貼ればレビューウィンドウで開ける

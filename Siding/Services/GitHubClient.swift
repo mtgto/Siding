@@ -7,11 +7,26 @@ nonisolated struct GitHubClient: Sendable {
 
     static let myPullRequestsQuery = "is:pr is:open author:@me sort:updated-desc"
     static let reviewRequestedQuery = "is:pr is:open review-requested:@me sort:updated-desc"
+    /// レビューを送ると `review-requested` から外れるので、レビューした PR は別に検索する
+    static let reviewedQuery = "is:pr is:open reviewed-by:@me -author:@me sort:updated-desc"
 
-    private static let searchDocument = """
+    /// `ReviewActivity` を求めるためのフィールド
+    private static let reviewActivityFields = """
+            headRefOid
+            reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+              nodes { state submittedAt author { login } commit { oid } }
+            }
+            reviewThreads(last: 50) {
+              nodes { isResolved comments(first: 100) { nodes { createdAt state author { __typename login } } } }
+            }
+            comments(last: 20) { nodes { createdAt author { __typename login } } }
+    """
+
+    /// スレッドを取ると rate limit の消費が PR の件数 × スレッドの件数で増えるので、その場合は PR の件数を減らす
+    private static func searchDocument(includesReviewActivity: Bool) -> String { """
     query($q: String!) {
       viewer { login }
-      search(query: $q, type: ISSUE, first: 100) {
+      search(query: $q, type: ISSUE, first: \(includesReviewActivity ? 30 : 100)) {
         nodes {
           ... on PullRequest {
             id
@@ -25,16 +40,17 @@ nonisolated struct GitHubClient: Sendable {
             totalCommentsCount
             reviewDecision
             reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
+    \(includesReviewActivity ? reviewActivityFields : "")
           }
         }
       }
     }
-    """
+    """ }
 
-    func searchPullRequests(query: String) async throws -> (pullRequests: [PullRequest], rateLimit: RateLimit?) {
+    func searchPullRequests(query: String, includesReviewActivity: Bool = false) async throws -> (pullRequests: [PullRequest], rateLimit: RateLimit?) {
         var request = GitHubAPI.request(url: GitHubAPI.graphQLURL, token: token, method: "POST")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(GraphQLRequest(query: Self.searchDocument, variables: ["q": query]))
+        request.httpBody = try JSONEncoder().encode(GraphQLRequest(query: Self.searchDocument(includesReviewActivity: includesReviewActivity), variables: ["q": query]))
 
         let (data, response) = try await GitHubAPI.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
@@ -62,7 +78,8 @@ nonisolated struct GitHubClient: Sendable {
                 authorLogin: node.author?.login, commentCount: node.totalCommentsCount ?? 0,
                 reviewDecision: node.reviewDecision.flatMap(ReviewDecision.init(rawValue:)),
                 authorIsBot: node.author?.__typename == "Bot",
-                isReviewRequestedFromMe: node.reviewRequests?.nodes.contains { $0?.requestedReviewer?.login == viewer } ?? false
+                isReviewRequestedFromMe: node.reviewRequests?.nodes.contains { $0?.requestedReviewer?.login == viewer } ?? false,
+                reviewActivity: node.reviewActivity(viewer: viewer)
             )
         }
         .sorted { $0.updatedAt > $1.updatedAt }
@@ -179,5 +196,54 @@ private nonisolated struct SearchResponse: Decodable, Sendable {
         /// 未知の値が増えてもデコードが失敗しないよう文字列で受ける
         let reviewDecision: String?
         let reviewRequests: ReviewRequests?
+
+        // 以下は ReviewActivity を求める検索でだけ取る
+        struct Nodes<Element: Decodable & Sendable>: Decodable, Sendable { let nodes: [Element] }
+        struct Review: Decodable, Sendable {
+            struct Commit: Decodable, Sendable { let oid: String }
+            let state: String
+            let submittedAt: Date?
+            let author: Author?
+            let commit: Commit?
+        }
+        struct Comment: Decodable, Sendable {
+            let createdAt: Date
+            /// インラインコメントだけ。自分の送信前のコメントは PENDING
+            let state: String?
+            let author: Author?
+        }
+        struct Thread: Decodable, Sendable {
+            let isResolved: Bool
+            let comments: Nodes<Comment>
+        }
+        let headRefOid: String?
+        let reviews: Nodes<Review>?
+        let reviewThreads: Nodes<Thread>?
+        let comments: Nodes<Comment>?
+
+        func reviewActivity(viewer: String) -> ReviewActivity? {
+            let myReviews = reviews?.nodes.filter { $0.author?.login == viewer } ?? []
+            // COMMENTED は Approve を取り消さない
+            let decision = myReviews.last { $0.state != "COMMENTED" }?.state
+            guard !myReviews.isEmpty, decision != "APPROVED" else { return nil }
+
+            let replied = (reviewThreads?.nodes ?? []).count { thread in
+                let comments = thread.comments.nodes.filter { $0.state != "PENDING" && $0.author?.__typename != "Bot" }
+                return !thread.isResolved && thread.comments.nodes.first?.author?.login == viewer
+                    && comments.last.map { $0.author?.login != viewer } ?? false
+            }
+
+            let conversation = comments?.nodes ?? []
+            let myLastWord = (myReviews.compactMap(\.submittedAt)
+                + conversation.filter { $0.author?.login == viewer }.map(\.createdAt)).max() ?? .distantPast
+            return ReviewActivity(
+                repliedThreadCount: replied,
+                // スレッドへの返信は古いコミットへのレビューになるので、最後のレビューだけでは決められない
+                hasNewCommits: !myReviews.contains { $0.commit?.oid == headRefOid },
+                hasAuthorComment: conversation.contains {
+                    $0.createdAt > myLastWord && $0.author?.__typename != "Bot" && $0.author != nil && $0.author?.login == author?.login
+                }
+            )
+        }
     }
 }

@@ -48,7 +48,7 @@ struct ContentView: View {
         case .reviewRequested(nil):
             ReviewTier.group(store.visibleReviewRequested).map { PullRequestListSection(title: $0.tier.title, pullRequests: $0.pullRequests) }
         case .reviewRequested(let tier?):
-            [PullRequestListSection(title: nil, pullRequests: store.visibleReviewRequested.filter { ReviewTier($0) == tier })]
+            [PullRequestListSection(title: nil, pullRequests: ReviewTier.group(store.visibleReviewRequested).first { $0.tier == tier }?.pullRequests ?? [])]
         case .mine: [PullRequestListSection(title: nil, pullRequests: store.visibleMine)]
         case .archived: [PullRequestListSection(title: nil, pullRequests: store.archivedPullRequests)]
         case .inReview, nil: []
