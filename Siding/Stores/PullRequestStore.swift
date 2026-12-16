@@ -15,6 +15,7 @@ struct TokenStorage {
 @Observable
 final class PullRequestStore {
     private(set) var mine: [PullRequest] = [] { didSet { updateDockBadge() } }
+    /// レビューを依頼されている PR と、レビューしたが Approve していない PR
     private(set) var reviewRequested: [PullRequest] = [] { didSet { updateDockBadge() } }
     private(set) var unreadThreads: [PRKey: String] = [:] { didSet { updateDockBadge() } }
     /// アーカイブした PR のキー。変わるたびにファイルへ保存する。
@@ -191,14 +192,18 @@ final class PullRequestStore {
         let filter = self.filter
         async let mineResult = client.searchPullRequests(query: filter.searchQuery(base: GitHubClient.myPullRequestsQuery))
         async let reviewResult = client.searchPullRequests(query: filter.searchQuery(base: GitHubClient.reviewRequestedQuery))
-        let (mine, review) = try await (mineResult, reviewResult)
+        async let reviewedResult = client.searchPullRequests(
+            query: filter.searchQuery(base: GitHubClient.reviewedQuery), includesReviewActivity: true)
+        let (mine, review, reviewed) = try await (mineResult, reviewResult, reviewedResult)
         self.mine = mine.pullRequests.filter { filter.matches($0.repository) }
-        self.reviewRequested = review.pullRequests.filter { filter.matches($0.repository) }
-        if let rateLimit = review.rateLimit ?? mine.rateLimit {
+        self.reviewRequested = PullRequest.mergeReviewLists(requested: review.pullRequests, reviewed: reviewed.pullRequests)
+            .filter { filter.matches($0.repository) }
+        if let rateLimit = [mine, review, reviewed].compactMap(\.rateLimit).min(by: { $0.remaining < $1.remaining }) {
             graphQLRateLimit = rateLimit
         }
         lastSearchAt = clock.now
         Log.store.info("lists: mine=\(self.mine.map { "\($0.repository)#\($0.number) (\($0.key))" }, privacy: .public) reviewRequested=\(self.reviewRequested.map { "\($0.repository)#\($0.number) (\($0.key))" }, privacy: .public)")
+        Log.store.info("reviewed: \(self.reviewRequested.compactMap { pr in pr.reviewActivity.map { "\(pr.repository)#\(pr.number) replied=\($0.repliedThreadCount) newCommits=\($0.hasNewCommits) authorComment=\($0.hasAuthorComment) waiting=\(pr.isWaitingForOthers)" } }, privacy: .public)")
     }
 
     /// 未読表を更新する。変化があれば true。

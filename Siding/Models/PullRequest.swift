@@ -43,6 +43,8 @@ nonisolated struct PullRequest: Identifiable, Hashable, Sendable {
     var authorIsBot = false
     /// 自分個人にレビューが依頼されている (チーム経由だけなら false)
     var isReviewRequestedFromMe = false
+    /// 自分がレビューしていない PR と Approve した PR では nil
+    var reviewActivity: ReviewActivity?
 
     var key: PRKey { PRKey(repositoryID: repositoryID, number: number) }
 }
@@ -56,7 +58,7 @@ nonisolated enum ReviewTier: CaseIterable, Sendable {
     init(_ pr: PullRequest) {
         if pr.authorIsBot {
             self = .bot
-        } else if pr.isReviewRequestedFromMe {
+        } else if pr.isReviewRequestedFromMe || pr.reviewActivity != nil {
             self = .direct
         } else {
             self = .team
@@ -79,9 +81,11 @@ nonisolated enum ReviewTier: CaseIterable, Sendable {
         }
     }
 
-    /// 段ごとに分ける。段の中は元の順を保ち、空の段は含めない
+    /// 段ごとに分ける。段の中は相手の対応待ちを後ろに回し、それ以外は元の順を保つ。空の段は含めない
     static func group(_ pullRequests: [PullRequest]) -> [(tier: ReviewTier, pullRequests: [PullRequest])] {
         let byTier = Dictionary(grouping: pullRequests, by: ReviewTier.init)
-        return allCases.compactMap { tier in byTier[tier].map { (tier, $0) } }
+        return allCases.compactMap { tier in
+            byTier[tier].map { (tier, $0.filter { !$0.isWaitingForOthers } + $0.filter(\.isWaitingForOthers)) }
+        }
     }
 }

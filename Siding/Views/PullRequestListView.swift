@@ -138,9 +138,44 @@ struct PullRequestRow: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                ReviewActivityLabels(pullRequest: pullRequest)
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// レビュー済みの PR に、自分の番である理由か「相手待ち」を出す
+private struct ReviewActivityLabels: View {
+    let pullRequest: PullRequest
+
+    var body: some View {
+        if pullRequest.isWaitingForOthers {
+            Text("相手待ち")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .help("レビュー済み。返信や修正はまだありません")
+        } else if let activity = pullRequest.reviewActivity, activity.needsAttention {
+            HStack(spacing: 4) {
+                if activity.repliedThreadCount > 0 {
+                    label("返信 \(activity.repliedThreadCount)", help: "自分の指摘 \(activity.repliedThreadCount) 件に返信があります")
+                }
+                if activity.hasNewCommits {
+                    label("修正あり", help: "まだレビューしていないコミットがあります")
+                }
+                if activity.hasAuthorComment {
+                    label("コメントあり", help: "レビューの後に作者がコメントしました")
+                }
+            }
+        }
+    }
+
+    private func label(_ title: String, help: String) -> some View {
+        Text(verbatim: title)
+            .font(.caption)
+            .padding(.horizontal, 4)
+            .background(.tint.opacity(0.2), in: .capsule)
+            .help(help)
     }
 }
 
