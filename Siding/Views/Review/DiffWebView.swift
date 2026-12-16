@@ -73,6 +73,13 @@ final class DiffWebController {
         }
     }
 
+    /// 表示中のファイルの先頭 (ファイル全体への指摘が出ているところ) までスクロールする
+    func scrollToTop() {
+        perform(.reveal) { [page] in
+            _ = try? await page.callJavaScript("window.siding.scrollToTop()")
+        }
+    }
+
     func setOptions(_ options: DiffViewOptions) {
         guard let options = Self.json(options) else { return }
         perform(.options) { [page] in

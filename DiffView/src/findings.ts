@@ -58,6 +58,7 @@ function renderCard(
   const header = document.createElement('div');
   header.className = 'finding-header';
   header.append(span('badge severity', finding.severity), ' ', span('finding-title', finding.title), ' ', span('finding-id', finding.id));
+  if (finding.line == null) header.append(' ', span('finding-range', 'ファイル全体'));
   if (finding.startLine != null) header.append(' ', span('finding-range', `${finding.startLine}〜${finding.line} 行目`));
   if (finding.suggestion != null) header.append(' ', span('badge suggestion', '修正案あり'));
   if (finding.verified != null && finding.fixProgress !== 'failed') header.append(' ', span('badge verified', 'テスト済み'));
@@ -129,7 +130,7 @@ function renderCard(
   return card;
 }
 
-/** 1 行に付く未決の指摘 (複数可) のカード。本文とボタンを出し、カードをクリックすると指摘の一覧でその指摘を選ぶ */
+/** 1 行 (またはファイルの先頭) に付く未決の指摘 (複数可) のカード。本文とボタンを出し、カードをクリックすると指摘の一覧でその指摘を選ぶ */
 export function renderFindings(
   findings: FindingPayload[],
   onClick: (id: string) => void,

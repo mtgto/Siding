@@ -754,7 +754,7 @@ struct ReviewWindow: View {
         guard let findingList else { return [] }
         let headSHA = session?.detail?.headSHA
         let canAskClaude = claude?.state == .running
-        return findingList.undecided.filter { $0.path == path }.compactMap { finding in
+        return findingList.undecided.filter { $0.path == path }.map { finding in
             FindingPayload.from(
                 finding, fixProgress: findingList.fixProgress(of: finding.id),
                 isStale: headSHA.map { findingList.isStale(finding, headSHA: $0) } ?? false,
@@ -766,7 +766,7 @@ struct ReviewWindow: View {
         FindingActionHandler(list: list, claude: claude, headSHA: session.detail?.headSHA) { findingSheet = $0 }
     }
 
-    /// 指摘のファイルを開いてその行へジャンプする
+    /// 指摘のファイルを開いてその行へジャンプする。ファイル全体への指摘はファイルの先頭に出ているので、先頭へ戻る
     private func open(_ finding: Finding, in session: ReviewSession) async {
         // 「前回のレビューから」に入っていないファイルは変更なしで表示されてしまうので、全体に戻して差分を開く
         if session.range == .sinceLastReview,
@@ -776,7 +776,7 @@ struct ReviewWindow: View {
         }
         let line = finding.line.map { LineRef(side: finding.side, line: $0) }
         if session.selection == .file(finding.path), displayedPath == finding.path {
-            if let line { web.revealLine(line) }
+            if let line { web.revealLine(line) } else { web.scrollToTop() }
             return
         }
         pendingReveal = line.map { (finding.path, $0) }
