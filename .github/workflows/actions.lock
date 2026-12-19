@@ -5,7 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/diffview.yml':
         - 'actions/checkout@v7.0.1'
-        - 'voidzero-dev/setup-vp@v1.22.0'
+        - 'voidzero-dev/setup-vp@v1.23.1'
     '.github/workflows/test.yml':
         - 'actions/checkout@v7.0.1'
         - 'mtgto/xcresult-summary@v1.0.2'
@@ -28,8 +28,8 @@ dependencies:
         commit: 'sha1-448d55a3c361439c9f8db94616350446c071e846'
         owner_id: 1213991
         repo_id: 1442500189
-    'voidzero-dev/setup-vp@v1.22.0':
-        ref: 'v1.22.0'
-        commit: 'sha1-cab1ab9eaff52d4857875f4f2c016e36af8f2c76'
+    'voidzero-dev/setup-vp@v1.23.1':
+        ref: 'v1.23.1'
+        commit: 'sha1-18364cd6654b7cbd8e66ce9e864c858e19681f28'
         owner_id: 149750581
         repo_id: 1133264797
