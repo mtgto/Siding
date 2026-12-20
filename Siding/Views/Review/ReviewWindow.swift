@@ -208,6 +208,15 @@ struct ReviewWindow: View {
                         if let reason = fileUnavailableReason {
                             ContentUnavailableView("表示できません", systemImage: "doc.questionmark", description: Text(reason))
                                 .background(.background)
+                        } else if let path = tooLargePath {
+                            ContentUnavailableView {
+                                Label("ファイルが大きすぎます", systemImage: "doc.questionmark")
+                            } description: {
+                                Text("表示するとメモリを大量に使い、ウィンドウが重くなったり応答しなくなったりすることがあります。")
+                            } actions: {
+                                Button("それでも表示する") { showLarge(path, in: session) }
+                            }
+                            .background(.background)
                         }
                     }
                     .frame(minHeight: 200)
@@ -389,6 +398,10 @@ struct ReviewWindow: View {
 
     /// 表示中のファイルを差分にできない理由
     @State private var fileUnavailableReason: String?
+    /// 大きすぎるので表示を控えているファイルのパス
+    @State private var tooLargePath: String?
+    /// 大きすぎても表示すると利用者が選んだファイルのパス
+    @State private var largePathsShown: Set<String> = []
     /// 表示中のファイルが変更なし (差分ではなく 1 つのファイルとして見せている)
     @State private var displayedFileIsUnchanged = false
 
@@ -797,18 +810,20 @@ struct ReviewWindow: View {
         case .overview:
             guard !Task.isCancelled else { return }
             fileUnavailableReason = nil
+            tooLargePath = nil
             displayedPath = nil
             displayedFileIsUnchanged = false
             guard let detail = session.detail else { return }
             web.showOverview(html: OverviewHTML.render(detail: detail, conversation: session.conversation))
         case .file(let path):
-            let display = await session.content(for: path)
+            let display = await session.content(for: path, showsLarge: largePathsShown.contains(path))
             // 待っている間に別のファイルに切り替わっていたら、古い結果は表示しない
             // (書き込み後の描き直しは選択のタスクの外で呼ぶので、キャンセルだけでなく選択も確かめる)
             guard !Task.isCancelled, session.selection == item, let display else { return }
             switch display {
             case .diff(let payload):
                 fileUnavailableReason = nil
+                tooLargePath = nil
                 let reveal = pendingReveal?.path == path ? pendingReveal?.line : nil
                 pendingReveal = nil
                 displayedPath = path
@@ -818,11 +833,25 @@ struct ReviewWindow: View {
                 web.showFile(payload.withReplyDrafts(shownReplyDrafts), options: options, findings: shownMarkers, reveal: reveal)
             case .unavailable(let reason):
                 fileUnavailableReason = reason
+                tooLargePath = nil
+                pendingReveal = nil
+                displayedPath = nil
+                displayedFileIsUnchanged = false
+            case .tooLarge:
+                fileUnavailableReason = nil
+                tooLargePath = path
                 pendingReveal = nil
                 displayedPath = nil
                 displayedFileIsUnchanged = false
             }
         }
+    }
+
+    private func showLarge(_ path: String, in session: ReviewSession) {
+        Log.review.info("showing a large file ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) path=\(path, privacy: .public)")
+        largePathsShown.insert(path)
+        tooLargePath = nil
+        Task { await show(.file(path), in: session) }
     }
 }
 

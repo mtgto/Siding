@@ -5,8 +5,6 @@ import os
 nonisolated struct ReviewClient: Sendable {
     let token: String
 
-    /// これより大きいファイルは差分を表示しない
-    static let maxContentBytes = 1_048_576
     /// files API の上限は 3000 件 (100 件 × 30 ページ)。会話のコメントやレビューも同じだけ取る
     static let maxPages = 30
 
@@ -236,7 +234,6 @@ nonisolated struct ReviewClient: Sendable {
             guard String(decoding: data, as: UTF8.self).contains("too_large") else { throw GitHubError.forbidden(body: data) }
             return .tooLarge
         default:
-            if data.count > maxContentBytes { return .tooLarge }
             guard !data.contains(0), let text = decodeText(data) else { return .binary }
             return .text(text)
         }
