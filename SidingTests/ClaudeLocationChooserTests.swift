@@ -14,13 +14,30 @@ struct ClaudeLocationChooserTests {
     )
 
     @Test func groupsLocationsByKindLocalFirst() {
-        let groups = ClaudeLocationChooser.groups([web, local, api])
+        let groups = ClaudeLocationChooser.groups([web, local, api], prTitle: "Fix typo")
         #expect(groups.map(\.id) == ["ローカル", "Kubernetes"])
         #expect(groups.map { $0.locations.map(\.id) } == [[local.id], [web.id, api.id]])
     }
 
+    @Test func putsLocationNamedInTitleFirstInItsKind() throws {
+        let groups = ClaudeLocationChooser.groups([web, local, api], prTitle: "[api] Add awesome feature")
+        let kubernetes = try #require(groups.first { $0.id == "Kubernetes" })
+        #expect(kubernetes.locations.map(\.id) == [api.id, web.id])
+        #expect(kubernetes.location(selected: nil, lastUsed: nil).id == api.id)
+    }
+
+    @Test func putsKindWithLocationNamedInTitleBeforeLocal() {
+        let groups = ClaudeLocationChooser.groups([web, local, api], prTitle: "[web] Add awesome feature")
+        #expect(groups.map(\.id) == ["Kubernetes", "ローカル"])
+    }
+
+    @Test func matchesLocationNameIgnoringCase() {
+        let groups = ClaudeLocationChooser.groups([web, local, api], prTitle: "[API] Add awesome feature")
+        #expect(groups.map { $0.locations.map(\.id) } == [[api.id, web.id], [local.id]])
+    }
+
     @Test func picksSelectedThenLastUsedThenFirstLocation() {
-        let kubernetes = ClaudeLocationChooser.groups([web, local, api])[1]
+        let kubernetes = ClaudeLocationChooser.groups([web, local, api], prTitle: "Fix typo")[1]
         #expect(kubernetes.location(selected: nil, lastUsed: api.id).id == api.id)
         #expect(kubernetes.location(selected: nil, lastUsed: local.id).id == web.id)
         #expect(kubernetes.location(selected: nil, lastUsed: nil).id == web.id)

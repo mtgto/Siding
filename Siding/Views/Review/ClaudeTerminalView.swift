@@ -174,10 +174,12 @@ struct ClaudeLocationChooser: View {
         }
     }
 
-    /// 置き場所を種類ごとにまとめる。種類はよく使う順 (ローカル・Kubernetes・コンテナ)、同じ種類の置き場所は渡された順に並べる
-    static func groups(_ locations: [WorkspaceConfig]) -> [LocationGroup] {
+    /// 置き場所を種類ごとにまとめる。名前が PR のタイトルに入っている置き場所 (タイトルが `[foo] …` なら foo) を先にする。
+    /// 種類はそうした置き場所があるものを先に、あとはよく使う順 (ローカル・Kubernetes・コンテナ) に並べる。同じ種類の置き場所もそうしたものを先に、あとは渡された順に並べる
+    static func groups(_ locations: [WorkspaceConfig], prTitle: String) -> [LocationGroup] {
+        let inTitle = { (location: WorkspaceConfig) in prTitle.localizedCaseInsensitiveContains(location.name) }
         var groups: [LocationGroup] = []
-        for location in locations {
+        for location in locations.filter(inTitle) + locations.filter({ !inTitle($0) }) {
             let kind = location.location.kindLabel
             if let index = groups.firstIndex(where: { $0.id == kind }) {
                 groups[index].locations.append(location)
@@ -185,7 +187,8 @@ struct ClaudeLocationChooser: View {
                 groups.append(LocationGroup(id: kind, locations: [location]))
             }
         }
-        return groups.sorted { rank($0.locations[0].location) < rank($1.locations[0].location) }
+        let order = { (group: LocationGroup) in (inTitle(group.locations[0]) ? 0 : 1, rank(group.locations[0].location)) }
+        return groups.sorted { order($0) < order($1) }
     }
 
     private static func rank(_ location: WorkspaceConfig.Location) -> Int {
@@ -197,6 +200,7 @@ struct ClaudeLocationChooser: View {
     }
 
     let locations: [WorkspaceConfig]
+    let prTitle: String
     let lastUsed: UUID?
     /// 置き場所のセッションのモデル。セッションがまだなければ nil
     let sessionModel: (WorkspaceConfig) -> ClaudeModel?
@@ -216,7 +220,7 @@ struct ClaudeLocationChooser: View {
                 .font(.headline)
             // 種類ごとに 1 行。左から名前・設定を並べ、右端の「開く」で起動する
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
-                ForEach(Self.groups(locations)) { group in
+                ForEach(Self.groups(locations, prTitle: prTitle)) { group in
                     let location = selection(in: group)
                     GridRow {
                         Text(group.locations.count == 1 ? location.name : group.id)

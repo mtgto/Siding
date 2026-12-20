@@ -215,6 +215,7 @@ struct ReviewWindow: View {
                     if needsLocationChoice {
                         ClaudeLocationChooser(
                             locations: locations,
+                            prTitle: session.detail?.title ?? "",
                             lastUsed: LiveStorage.claudeSessions.lastLocation(for: ref),
                             sessionModel: { LiveStorage.claudeSessions.sessionModel(for: ref, location: $0.id) },
                             choose: { choose($0, checkout: $1, model: $2) }
