@@ -250,7 +250,21 @@ struct ReviewSessionTests {
         let session = ReviewSession(ref: ref, dataSource: source)
         await session.load()
         #expect(await session.content(for: "img.png") == .unavailable("バイナリファイルです"))
-        #expect(await session.content(for: "big.json") == .unavailable("ファイルが大きすぎます"))
+        #expect(await session.content(for: "big.json", showsLarge: true) == .unavailable("GitHub から取得できないほど大きいファイルです"))
+    }
+
+    @Test func largeFileIsShownOnlyWhenAsked() async {
+        let source = FakeDataSource()
+        let large = String(repeating: "a", count: ReviewSession.maxContentBytes + 1)
+        await source.configure(files: [change("big.json")], contents: ["mergeBase:big.json": .text("{}"), "head:big.json": .text(large)])
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        #expect(await session.content(for: "big.json") == .tooLarge)
+        guard case .diff(let payload) = await session.content(for: "big.json", showsLarge: true) else {
+            Issue.record("expected diff")
+            return
+        }
+        #expect(payload.headContent == large)
     }
 
     @Test func contentFailureOnlyAffectsThatFile() async {
@@ -341,8 +355,20 @@ struct ReviewSessionTests {
         await source.configure(files: [huge])
         let session = ReviewSession(ref: ref, dataSource: source)
         await session.load()
-        #expect(await session.content(for: "generated.json") == .unavailable("ファイルが大きすぎます"))
+        #expect(await session.content(for: "generated.json") == .tooLarge)
         #expect(await source.contentCalls.isEmpty)
+    }
+
+    @Test func hugeFileWithoutPatchIsFetchedWhenAsked() async {
+        let source = FakeDataSource()
+        let huge = FileChange(path: "generated.json", previousPath: nil, status: .modified, additions: 40_000, deletions: 30_000, hasPatch: false)
+        await source.configure(files: [huge], contents: ["mergeBase:generated.json": .text("old"), "head:generated.json": .text("new")])
+        let session = ReviewSession(ref: ref, dataSource: source)
+        await session.load()
+        guard case .diff = await session.content(for: "generated.json", showsLarge: true) else {
+            Issue.record("expected diff")
+            return
+        }
     }
 
     @Test func countsCommentsPerFileIncludingPending() async {

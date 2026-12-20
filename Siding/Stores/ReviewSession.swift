@@ -37,6 +37,8 @@ nonisolated enum FileDisplay: Equatable, Sendable {
     case diff(FilePayload)
     /// 差分を表示できない理由
     case unavailable(String)
+    /// WebView のメモリを食いすぎないよう表示を控えた。利用者が頼めば表示できる
+    case tooLarge
 }
 
 /// レビューウィンドウ 1 つ分の状態
@@ -105,6 +107,8 @@ final class ReviewSession {
 
     /// GitHub が patch を返さず、変更行数がこれより多いファイルは内容を取りに行かない (生成ファイルなどで巨大なことが多い)
     static let maxLinesWithoutPatch = 20_000
+    /// これより大きいファイルは、利用者が許可しない限り差分を表示しない
+    static let maxContentBytes = 1_048_576
 
     init(ref: PRRef, makeDataSource: @escaping () -> (any ReviewDataSource)?) {
         self.ref = ref
@@ -331,15 +335,16 @@ final class ReviewSession {
         }
     }
 
-    /// 読み込みがキャンセルされた (別のファイルに切り替えた) ときは nil。呼び出し側は何も表示しない
-    func content(for path: String) async -> FileDisplay? {
+    /// 読み込みがキャンセルされた (別のファイルに切り替えた) ときは nil。呼び出し側は何も表示しない。
+    /// `showsLarge` なら大きすぎるファイルも表示する
+    func content(for path: String, showsLarge: Bool = false) async -> FileDisplay? {
         let rangeBase = range == .sinceLastReview ? lastReviewedCommit : baseCommit
         guard let detail, let rangeBase else {
             return .unavailable("ファイルが見つかりません")
         }
         let change = displayedFiles.first(where: { $0.path == path })
-        if let change, !change.hasPatch && change.additions + change.deletions > Self.maxLinesWithoutPatch {
-            return .unavailable("ファイルが大きすぎます")
+        if let change, !showsLarge, !change.hasPatch && change.additions + change.deletions > Self.maxLinesWithoutPatch {
+            return .tooLarge
         }
         do {
             let baseContent, headContent: FileContent?
@@ -357,6 +362,9 @@ final class ReviewSession {
             if Task.isCancelled { return nil }
             if let reason = Self.unavailableReason(baseContent) ?? Self.unavailableReason(headContent) {
                 return .unavailable(reason)
+            }
+            if !showsLarge, [baseContent, headContent].contains(where: { ($0?.text?.utf8.count ?? 0) > Self.maxContentBytes }) {
+                return .tooLarge
             }
             let split = ThreadPayload.split(threads.filter { $0.path == path })
             return .diff(FilePayload(path: path, previousPath: change?.previousPath,
@@ -384,7 +392,7 @@ final class ReviewSession {
     private static func unavailableReason(_ content: FileContent?) -> String? {
         switch content {
         case .binary: "バイナリファイルです"
-        case .tooLarge: "ファイルが大きすぎます"
+        case .tooLarge: "GitHub から取得できないほど大きいファイルです"
         case .notFound: "ファイルの内容を取得できません"
         case .text, nil: nil
         }

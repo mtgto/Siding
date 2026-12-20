@@ -204,7 +204,6 @@ struct ReviewClientDecodingTests {
         #expect(try ReviewClient.fileContent(data: Data([0xFF, 0xFE, 0x00, 0x01]), status: 200) == .binary)
         #expect(try ReviewClient.fileContent(data: Data(), status: 404) == .notFound)
         #expect(try ReviewClient.fileContent(data: Data(#"{"errors":[{"code":"too_large"}]}"#.utf8), status: 403) == .tooLarge)
-        #expect(try ReviewClient.fileContent(data: Data(count: 1_048_577), status: 200) == .tooLarge)
     }
 
     @Test func parsesReviewThreadCommentBodyAuthorshipAndOriginalCommit() throws {
