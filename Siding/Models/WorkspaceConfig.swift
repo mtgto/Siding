@@ -63,6 +63,12 @@ nonisolated struct WorkspaceConfig: Codable, Hashable, Sendable, Identifiable {
     /// 起動する claude のコマンド
     var claudeExecutable: String { claudePath ?? "claude" }
 
+    /// チェックアウトの設定を、名前が PR のタイトルに入っているもの (タイトルが `[foo] …` なら foo) を先に、ほかは設定した順に並べる
+    func checkoutProfiles(forPRTitle title: String) -> [CheckoutProfile] {
+        let inTitle = { (profile: CheckoutProfile) in title.localizedCaseInsensitiveContains(profile.name) }
+        return checkoutProfiles.filter(inTitle) + checkoutProfiles.filter { !inTitle($0) }
+    }
+
     /// - Parameter name: 空なら置き場所の既定の名前 (ローカル / Pod 名 / コンテナ)
     init(
         id: UUID = UUID(), name: String = "", repository: String, location: Location,

@@ -144,7 +144,7 @@ final class ClaudePane {
                 if try await !WorktreeManager(config: config, runner: runner).worktreeExists(ref) {
                     // worktree をまだ作っていないので、どのディレクトリをチェックアウトするかを決める
                     guard let checkout else {
-                        if isCurrent(mine) { state = .choosingProfile(config.checkoutProfiles) }
+                        if isCurrent(mine) { state = .choosingProfile(config.checkoutProfiles(forPRTitle: detail.title)) }
                         return
                     }
                     logChoice(checkout)

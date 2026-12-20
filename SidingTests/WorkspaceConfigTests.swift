@@ -9,6 +9,18 @@ struct WorkspaceConfigTests {
         temporaryDefaults()
     }
 
+    @Test func checkoutProfilesNamedInPRTitleComeFirst() {
+        let web = WorkspaceConfig.CheckoutProfile(id: UUID(), name: "web", directories: ["apps/web"])
+        let api = WorkspaceConfig.CheckoutProfile(id: UUID(), name: "api", directories: ["apps/api"])
+        let docs = WorkspaceConfig.CheckoutProfile(id: UUID(), name: "docs", directories: ["docs"])
+        let config = WorkspaceConfig(
+            repository: "octo/app", location: .local, repositoryPath: "/src/app", workRoot: "/w", setupCommand: nil,
+            checkoutProfiles: [web, api, docs]
+        )
+        #expect(config.checkoutProfiles(forPRTitle: "[DOCS] Fix typo").map(\.id) == [docs.id, web.id, api.id])
+        #expect(config.checkoutProfiles(forPRTitle: "Fix typo").map(\.id) == [web.id, api.id, docs.id])
+    }
+
     @Test func pathsAreUnderWorkRootOutsideRepository() {
         let config = WorkspaceConfig(
             repository: "octo/app", location: .local,

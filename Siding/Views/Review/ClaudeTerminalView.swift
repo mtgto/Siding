@@ -290,7 +290,7 @@ struct ClaudeLocationChooser: View {
             get: { checkout(for: location) ?? .all },
             set: { checkouts[location.id] = $0 }
         )) {
-            ForEach(location.checkoutProfiles) { profile in
+            ForEach(location.checkoutProfiles(forPRTitle: prTitle)) { profile in
                 Text(profile.name).tag(CheckoutChoice.profile(profile))
             }
             Text("すべて").tag(CheckoutChoice.all)
@@ -322,7 +322,7 @@ struct ClaudeLocationChooser: View {
     }
 
     private func checkout(for location: WorkspaceConfig) -> CheckoutChoice? {
-        checkouts[location.id] ?? location.checkoutProfiles.first.map(CheckoutChoice.profile)
+        checkouts[location.id] ?? location.checkoutProfiles(forPRTitle: prTitle).first.map(CheckoutChoice.profile)
     }
 }
 
