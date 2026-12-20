@@ -144,24 +144,32 @@ struct ReviewWindow: View {
 
     @ViewBuilder
     private var content: some View {
-        if let session {
-            switch session.state {
-            case .loading:
-                ProgressView("読み込み中…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .failed(let message):
-                ContentUnavailableView {
-                    Label("読み込めませんでした", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(message)
-                } actions: {
-                    Button("再読み込み") { Task { await load(session) } }
-                }
-            case .loaded:
-                loaded(session)
-            }
+        if let session, session.state == .loaded {
+            loaded(session)
         } else {
-            ProgressView()
+            Group {
+                if let session, case .failed(let message) = session.state {
+                    ContentUnavailableView {
+                        Label("読み込めませんでした", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button("再読み込み") { Task { await load(session) } }
+                    }
+                } else {
+                    ProgressView("読み込み中…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            // ツールバーがないとタイトルバーが細くなり、読み込み後に太くなるので、読み込み前もツールバーを出しておく
+            .toolbar {
+                ToolbarItem {
+                    Button("再読み込み", systemImage: "arrow.clockwise") {
+                        if let session { Task { await load(session) } }
+                    }
+                    .disabled(session == nil || session?.state == .loading)
+                }
+            }
         }
     }
 
