@@ -11,9 +11,9 @@ struct ReviewClientDecodingTests {
         ]
         """#
         let files = try ReviewClient.parseFiles(Data(json.utf8))
-        #expect(files[0] == FileChange(path: "b/new.rb", previousPath: "a/old.rb", status: .renamed, additions: 1, deletions: 0, hasPatch: true))
+        #expect(files[0] == FileChange(path: "b/new.rb", previousPath: "a/old.rb", status: .renamed, additions: 1, deletions: 0, patch: "@@ -1 +1 @@"))
         #expect(files[1].previousPath == nil)
-        #expect(files[1].hasPatch == false)
+        #expect(files[1].patch == nil)
     }
 
     @Test func parsesUnknownFileStatusAsChanged() throws {
@@ -235,8 +235,8 @@ struct ReviewClientDecodingTests {
         ]}
         """#
         let files = try ReviewClient.parseCompareFiles(Data(json.utf8))
-        #expect(files[0] == FileChange(path: "b/new.rb", previousPath: "a/old.rb", status: .renamed, additions: 1, deletions: 0, hasPatch: true))
-        #expect(files[1].hasPatch == false)
+        #expect(files[0] == FileChange(path: "b/new.rb", previousPath: "a/old.rb", status: .renamed, additions: 1, deletions: 0, patch: "@@ -1 +1 @@"))
+        #expect(files[1].patch == nil)
     }
 
     @Test func lastReviewedCommitIsViewersLatestReview() throws {

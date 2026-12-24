@@ -3,7 +3,7 @@ import Testing
 
 struct FileTreeTests {
     private func change(_ path: String, previousPath: String? = nil, status: FileChangeStatus = .modified) -> FileChange {
-        FileChange(path: path, previousPath: previousPath, status: status, additions: 1, deletions: 0, hasPatch: true)
+        FileChange(path: path, previousPath: previousPath, status: status, additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+new")
     }
 
     @Test func buildsDirectoriesFirstSortedByName() {

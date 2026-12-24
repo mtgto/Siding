@@ -353,7 +353,7 @@ private nonisolated struct RawFile: Decodable, Sendable {
     var fileChange: FileChange {
         FileChange(path: filename, previousPath: previousFilename,
                    status: FileChangeStatus(rawValue: status) ?? .changed,
-                   additions: additions, deletions: deletions, hasPatch: patch != nil)
+                   additions: additions, deletions: deletions, patch: patch)
     }
 }
 

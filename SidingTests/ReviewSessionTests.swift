@@ -117,7 +117,7 @@ struct ReviewSessionTests {
     private let ref = PRRef(owner: "o", name: "r", number: 1)
 
     private func change(_ path: String, previousPath: String? = nil, status: FileChangeStatus = .modified) -> FileChange {
-        FileChange(path: path, previousPath: previousPath, status: status, additions: 1, deletions: 1, hasPatch: true)
+        FileChange(path: path, previousPath: previousPath, status: status, additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+new")
     }
 
     @Test func usesTheBaseBranchTipWhenMergeBaseFails() async {
@@ -351,7 +351,7 @@ struct ReviewSessionTests {
 
     @Test func hugeFileWithoutPatchIsTooLargeWithoutFetching() async {
         let source = FakeDataSource()
-        let huge = FileChange(path: "generated.json", previousPath: nil, status: .modified, additions: 40_000, deletions: 30_000, hasPatch: false)
+        let huge = FileChange(path: "generated.json", previousPath: nil, status: .modified, additions: 40_000, deletions: 30_000, patch: nil)
         await source.configure(files: [huge])
         let session = ReviewSession(ref: ref, dataSource: source)
         await session.load()
@@ -361,7 +361,7 @@ struct ReviewSessionTests {
 
     @Test func hugeFileWithoutPatchIsFetchedWhenAsked() async {
         let source = FakeDataSource()
-        let huge = FileChange(path: "generated.json", previousPath: nil, status: .modified, additions: 40_000, deletions: 30_000, hasPatch: false)
+        let huge = FileChange(path: "generated.json", previousPath: nil, status: .modified, additions: 40_000, deletions: 30_000, patch: nil)
         await source.configure(files: [huge], contents: ["mergeBase:generated.json": .text("old"), "head:generated.json": .text("new")])
         let session = ReviewSession(ref: ref, dataSource: source)
         await session.load()
