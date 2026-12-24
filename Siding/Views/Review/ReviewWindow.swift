@@ -9,6 +9,8 @@ struct ReviewWindow: View {
     @State private var web = DiffWebController()
     @State private var quickOpenIndex: FuzzyIndex?
     @State private var isQuickOpenPresented = false
+    /// 差分の検索バー (⌘F)
+    @State private var isFindPresented = false
     /// この PR の Claude Code セッション。再読み込みしても作り直さない
     @State private var claude: ClaudePane?
     @State private var workspaceConfigs = LiveStorage.workspaceConfigs
@@ -66,7 +68,8 @@ struct ReviewWindow: View {
             // LocalizedStringKey で補間すると PR 番号が "1,234" のように桁区切りされるので Text(verbatim:) にする
             .navigationTitle(Text(verbatim: session?.detail.map { "\($0.title) #\(ref.number)" } ?? "\(ref.repository)#\(ref.number)"))
             .navigationSubtitle(ref.repository)
-            .focusedSceneValue(\.openQuickOpen, session?.state == .loaded ? QuickOpenAction(ref: ref) { isQuickOpenPresented = true } : nil)
+            .focusedSceneValue(\.openQuickOpen, windowAction { isQuickOpenPresented = true })
+            .focusedSceneValue(\.findInDiff, windowAction { isFindPresented = true })
             .task {
                 guard session == nil else { return }
                 // 再読み込みのたびにトークンを読み直す (設定で直したトークンを使うため)
@@ -92,6 +95,11 @@ struct ReviewWindow: View {
                     await reviewWorktrees.windowClosed(ref)
                 }
             }
+    }
+
+    /// メニューから呼ぶ操作。読み込みが終わるまでは nil にして、メニューの項目を押せなくする
+    private func windowAction(_ perform: @escaping () -> Void) -> ReviewWindowAction? {
+        session?.state == .loaded ? ReviewWindowAction(ref: ref, perform: perform) : nil
     }
 
     /// このリポジトリの置き場所 (名前順)
@@ -204,6 +212,10 @@ struct ReviewWindow: View {
                 }
                 VSplitView {
                 WebView(web.page)
+                    .findNavigator(isPresented: $isFindPresented)
+                    .onChange(of: isFindPresented) { _, presented in
+                        Log.review.info("\(presented ? "showing" : "hiding", privacy: .public) the find bar ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public)")
+                    }
                     .overlay {
                         if let reason = fileUnavailableReason {
                             ContentUnavailableView("表示できません", systemImage: "doc.questionmark", description: Text(reason))
@@ -855,18 +867,20 @@ struct ReviewWindow: View {
     }
 }
 
-/// 前面のレビューウィンドウの Quick Open を開く操作。
+/// 前面のレビューウィンドウでメニューから呼ぶ操作 (Quick Open や検索を開く)。
 /// クロージャは比較できないので、どのウィンドウのものかを PR で比較できるようにして包む
-struct QuickOpenAction: Equatable {
+struct ReviewWindowAction: Equatable {
     let ref: PRRef
-    let open: () -> Void
+    let perform: () -> Void
 
-    static func == (lhs: QuickOpenAction, rhs: QuickOpenAction) -> Bool { lhs.ref == rhs.ref }
+    static func == (lhs: ReviewWindowAction, rhs: ReviewWindowAction) -> Bool { lhs.ref == rhs.ref }
 }
 
 extension FocusedValues {
     /// ⌘P (メニューの「ファイルを開く…」) で使う
-    @Entry var openQuickOpen: QuickOpenAction?
+    @Entry var openQuickOpen: ReviewWindowAction?
+    /// ⌘F (メニューの「検索…」) で差分の検索バーを出す
+    @Entry var findInDiff: ReviewWindowAction?
 }
 
 /// メニューの「ファイルを開く…」(⌘P)。前面がレビューウィンドウのときだけ有効
@@ -874,9 +888,37 @@ struct QuickOpenMenuItem: View {
     @FocusedValue(\.openQuickOpen) private var openQuickOpen
 
     var body: some View {
-        Button("ファイルを開く…") { openQuickOpen?.open() }
+        Button("ファイルを開く…") { openQuickOpen?.perform() }
             .keyboardShortcut("p", modifiers: .command)
             .disabled(openQuickOpen == nil)
+    }
+}
+
+/// 編集メニューの「検索」。前面がレビューウィンドウのときだけ有効。
+/// TextEditingCommands の「検索…」は差分にフォーカスがないと押せない (ファイルツリーで選んだ直後など) ので、
+/// 検索バーは binding で出し、「次を検索」「前を検索」だけ検索バーと同じ操作を応答チェーンに送る
+struct FindMenu: View {
+    @FocusedValue(\.findInDiff) private var findInDiff
+
+    var body: some View {
+        Menu("検索") {
+            Button("検索…") { findInDiff?.perform() }
+                .keyboardShortcut("f", modifiers: .command)
+            Button("次を検索") { Self.send(.next) }
+                .keyboardShortcut("g", modifiers: .command)
+            Button("前を検索") { Self.send(.previous) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+        }
+        .disabled(findInDiff == nil)
+    }
+
+    /// 差分か検索バーにフォーカスがあれば、WebView が受け取って次 (前) の一致を選ぶ。
+    /// WebView は sender をメニューの項目として扱い (NSMenuItem 以外を渡すと落ちる)、tag で操作を見分ける
+    private static func send(_ action: NSFindPanelAction) {
+        let item = NSMenuItem()
+        item.tag = Int(action.rawValue)
+        let handled = NSApp.sendAction(#selector(NSTextView.performFindPanelAction(_:)), to: nil, from: item)
+        Log.review.info("finding the \(action == .next ? "next" : "previous", privacy: .public) match in the diff handled=\(handled, privacy: .public)")
     }
 }
 
