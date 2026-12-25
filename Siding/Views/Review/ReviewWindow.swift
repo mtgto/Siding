@@ -217,6 +217,7 @@ struct ReviewWindow: View {
                 VSplitView {
                 WebView(web.page)
                     .findNavigator(isPresented: $isFindPresented)
+                    .replaceDisabled()
                     .onChange(of: isFindPresented) { _, presented in
                         Log.review.info("\(presented ? "showing" : "hiding", privacy: .public) the find bar ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public)")
                     }
