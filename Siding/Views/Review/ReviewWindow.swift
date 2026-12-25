@@ -12,8 +12,8 @@ struct ReviewWindow: View {
     /// 差分の検索バー (⌘F)
     @State private var isFindPresented = false
     /// PR 全体の検索 (⇧⌘F) の対象。開くたびに表示中の範囲のファイルから作る
-    @State private var patchSearchIndex: PatchIndex?
-    @State private var isPatchSearchPresented = false
+    /// PR 全体の検索 (⇧⌘F) のシート。開くときに作った検索の対象を持つ
+    @State private var patchSearch: PatchSearchSheet?
     /// この PR の Claude Code セッション。再読み込みしても作り直さない
     @State private var claude: ClaudePane?
     @State private var workspaceConfigs = LiveStorage.workspaceConfigs
@@ -394,12 +394,10 @@ struct ReviewWindow: View {
                 QuickOpenView(index: quickOpenIndex) { session.selection = $0 }
             }
         }
-        .sheet(isPresented: $isPatchSearchPresented) {
-            if let patchSearchIndex {
-                PatchSearchView(index: patchSearchIndex) { match in
-                    Log.review.info("opening a pull request search result ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) path=\(match.path, privacy: .public) side=\(match.line.side.rawValue, privacy: .public) line=\(match.line.number, privacy: .public)")
-                    Task { await reveal(match.path, line: LineRef(side: match.line.side, line: match.line.number), in: session) }
-                }
+        .sheet(item: $patchSearch) { sheet in
+            PatchSearchView(index: sheet.index) { match in
+                Log.review.info("opening a pull request search result ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) path=\(match.path, privacy: .public) side=\(match.line.side.rawValue, privacy: .public) line=\(match.line.number, privacy: .public)")
+                Task { await reveal(match.path, line: LineRef(side: match.line.side, line: match.line.number), in: session) }
             }
         }
         .task(id: session.selection) { await show(session.selection, in: session) }
@@ -633,8 +631,7 @@ struct ReviewWindow: View {
     private func openPatchSearch(_ session: ReviewSession) {
         let index = PatchIndex(session.displayedFiles)
         Log.review.info("opening the pull request search ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) files=\(session.displayedFiles.count, privacy: .public) unsearchable=\(index.unsearchableFileCount, privacy: .public)")
-        patchSearchIndex = index
-        isPatchSearchPresented = true
+        patchSearch = PatchSearchSheet(index: index)
     }
 
     private func rebuildQuickOpenIndex(_ session: ReviewSession) {
@@ -976,4 +973,10 @@ private struct ReviewBanner<Actions: View>: View {
 private struct FindingsTaskID: Equatable {
     let config: WorkspaceConfig?
     let generation: Int
+}
+
+/// `.sheet(item:)` に渡す PR 全体の検索。表示と中身を 1 つの値にして、初回に空のシートが出ないようにする
+private struct PatchSearchSheet: Identifiable {
+    let id = UUID()
+    let index: PatchIndex
 }
