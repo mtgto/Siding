@@ -1,40 +1,41 @@
 import os
 import SwiftUI
 
-/// ⇧⌘F で開く PR 全体の検索。表示中の範囲の差分から行を探し、上下キーで選び Enter で開く。
+/// PR 全体の検索で入力した文字と選んでいる結果。ウィンドウが持ち、次に開いたときに続きから検索できるようにする
+struct PatchSearchQuery {
+    var text = ""
+    var highlighted = 0
+}
+
+/// ⇧⌘F で開く PR 全体の検索。表示中の範囲の差分から行を探し、上下キー (または Ctrl+N / Ctrl+P) で選び Enter で開く。
 struct PatchSearchView: View {
     let index: PatchIndex
+    @Binding var search: PatchSearchQuery
     let onSelect: (PatchMatch) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
     /// クエリが変わったときだけ検索し直す (上下キーで選ぶたびに走らせない)
     @State private var result = PatchSearchResult(matches: [], isTruncated: false)
-    @State private var highlighted = 0
     @FocusState private var focused: Bool
 
     static let limit = 500
 
     var body: some View {
         VStack(spacing: 0) {
-            TextField("PR 全体を検索", text: $query)
+            TextField("PR 全体を検索", text: $search.text)
                 .textFieldStyle(.plain)
                 .font(.title3)
                 .padding(12)
                 .focused($focused)
-                .onChange(of: query) { _, query in
-                    result = index.search(query, limit: Self.limit)
-                    highlighted = 0
-                    Log.review.debug("searched the pull request query=\(query, privacy: .public) matches=\(result.matches.count, privacy: .public) truncated=\(result.isTruncated, privacy: .public)")
+                .onChange(of: search.text) { _, query in
+                    runSearch(query)
+                    search.highlighted = 0
                 }
-                .onKeyPress(.downArrow) {
-                    highlighted = min(highlighted + 1, max(result.matches.count - 1, 0))
+                .onKeyPress(phases: [.down, .repeat]) { press in
+                    guard let step = Self.step(for: press) else { return .ignored }
+                    search.highlighted = min(max(search.highlighted + step, 0), max(result.matches.count - 1, 0))
                     return .handled
                 }
-                .onKeyPress(.upArrow) {
-                    highlighted = max(highlighted - 1, 0)
-                    return .handled
-                }
-                .onSubmit { choose(at: highlighted) }
+                .onSubmit { choose(at: search.highlighted) }
             Divider()
             ScrollViewReader { proxy in
                 List {
@@ -42,7 +43,7 @@ struct PatchSearchView: View {
                         Section {
                             ForEach(group.rows, id: \.offset) { offset, match in
                                 PatchMatchRow(match: match)
-                                    .listRowBackground(offset == highlighted ? Color.accentColor.opacity(0.25) : Color.clear)
+                                    .listRowBackground(offset == search.highlighted ? Color.accentColor.opacity(0.25) : Color.clear)
                                     .contentShape(.rect)
                                     .onTapGesture { choose(at: offset) }
                                     .id(offset)
@@ -55,11 +56,17 @@ struct PatchSearchView: View {
                     }
                 }
                 .overlay {
-                    if !query.isEmpty && result.matches.isEmpty {
-                        ContentUnavailableView.search(text: query)
+                    if !search.text.isEmpty && result.matches.isEmpty {
+                        ContentUnavailableView.search(text: search.text)
                     }
                 }
-                .onChange(of: highlighted) { _, value in proxy.scrollTo(value) }
+                .onChange(of: search.highlighted) { _, value in proxy.scrollTo(value) }
+                .onAppear {
+                    // 前回の検索の続き。差分が変わっていることがあるので検索し直し、選んでいた結果を見せる
+                    runSearch(search.text)
+                    search.highlighted = min(search.highlighted, max(result.matches.count - 1, 0))
+                    proxy.scrollTo(search.highlighted, anchor: .center)
+                }
             }
             if result.isTruncated || index.unsearchableFileCount > 0 {
                 Divider()
@@ -81,6 +88,22 @@ struct PatchSearchView: View {
         .frame(width: 720, height: 480)
         .onAppear { focused = true }
         .onExitCommand { dismiss() }
+    }
+
+    private func runSearch(_ query: String) {
+        result = index.search(query, limit: Self.limit)
+        Log.review.debug("searched the pull request query=\(query, privacy: .public) matches=\(result.matches.count, privacy: .public) truncated=\(result.isTruncated, privacy: .public)")
+    }
+
+    /// 結果を選ぶキー。上下キーと、Emacs と同じ Ctrl+N / Ctrl+P
+    private static func step(for press: KeyPress) -> Int? {
+        switch press.key {
+        case .downArrow: 1
+        case .upArrow: -1
+        case "n" where press.modifiers == .control: 1
+        case "p" where press.modifiers == .control: -1
+        default: nil
+        }
     }
 
     /// 一致した行をファイルごとにまとめる。offset は上下キーで選ぶときの通し番号

@@ -14,6 +14,8 @@ struct ReviewWindow: View {
     /// PR 全体の検索 (⇧⌘F) の対象。開くたびに表示中の範囲のファイルから作る
     /// PR 全体の検索 (⇧⌘F) のシート。開くときに作った検索の対象を持つ
     @State private var patchSearch: PatchSearchSheet?
+    /// PR 全体の検索で前回入力した文字と選んでいた結果
+    @State private var patchSearchQuery = PatchSearchQuery()
     /// この PR の Claude Code セッション。再読み込みしても作り直さない
     @State private var claude: ClaudePane?
     @State private var workspaceConfigs = LiveStorage.workspaceConfigs
@@ -395,7 +397,7 @@ struct ReviewWindow: View {
             }
         }
         .sheet(item: $patchSearch) { sheet in
-            PatchSearchView(index: sheet.index) { match in
+            PatchSearchView(index: sheet.index, search: $patchSearchQuery) { match in
                 Log.review.info("opening a pull request search result ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) path=\(match.path, privacy: .public) side=\(match.line.side.rawValue, privacy: .public) line=\(match.line.number, privacy: .public)")
                 Task { await reveal(match.path, line: LineRef(side: match.line.side, line: match.line.number), in: session) }
             }
