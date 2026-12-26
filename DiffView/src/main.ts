@@ -134,20 +134,20 @@ function renderAnnotationContent({ kind, threads, findings }: Annotation): HTMLE
 function findLineElement(container: HTMLElement, ref: LineRef): HTMLElement | null {
   // @pierre/diffs は shadow DOM の中に描く。split では左右の列 (code[data-deletions] / code[data-additions]) に分かれ、
   // unified では 1 つの列 (code[data-unified]) で、削除行の data-line は古い行番号、それ以外は新しい行番号になる
-  // (変更のない行は古い行番号を data-alt-line に持つ)
+  // (変更のない行は古い行番号を data-alt-line に持つ)。どの列も data-code を持つので、1 つのファイルの表示より先に調べる
   const shadow = [...container.children].find((element) => element.shadowRoot)?.shadowRoot;
   if (!shadow) return null;
   const line = ref.line;
   const column = shadow.querySelector(ref.side === 'LEFT' ? 'code[data-deletions]' : 'code[data-additions]');
   if (column) return column.querySelector<HTMLElement>(`[data-line="${line}"]`);
-  // 1 つのファイルの表示 (File) は 1 つの列 (code[data-code]) で、左右の行番号が同じ
-  const single = shadow.querySelector('code[data-code]');
-  if (single) return single.querySelector<HTMLElement>(`[data-line="${line}"]`);
   const unified = shadow.querySelector('code[data-unified]');
-  if (!unified) return null;
-  return ref.side === 'LEFT'
-    ? unified.querySelector<HTMLElement>(`[data-line-type="change-deletion"][data-line="${line}"], [data-alt-line="${line}"]`)
-    : unified.querySelector<HTMLElement>(`[data-line="${line}"]:not([data-line-type="change-deletion"])`);
+  if (unified) {
+    return ref.side === 'LEFT'
+      ? unified.querySelector<HTMLElement>(`[data-line-type="change-deletion"][data-line="${line}"], [data-alt-line="${line}"]`)
+      : unified.querySelector<HTMLElement>(`[data-line="${line}"]:not([data-line-type="change-deletion"])`);
+  }
+  // 1 つのファイルの表示 (File) は 1 つの列 (code[data-code]) で、左右の行番号が同じ
+  return shadow.querySelector('code[data-code]')?.querySelector<HTMLElement>(`[data-line="${line}"]`) ?? null;
 }
 
 function hasRenderedLines(container: HTMLElement): boolean {

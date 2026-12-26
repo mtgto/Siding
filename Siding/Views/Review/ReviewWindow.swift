@@ -9,6 +9,13 @@ struct ReviewWindow: View {
     @State private var web = DiffWebController()
     @State private var quickOpenIndex: FuzzyIndex?
     @State private var isQuickOpenPresented = false
+    /// 差分の検索バー (⌘F)
+    @State private var isFindPresented = false
+    /// PR 全体の検索 (⇧⌘F) の対象。開くたびに表示中の範囲のファイルから作る
+    /// PR 全体の検索 (⇧⌘F) のシート。開くときに作った検索の対象を持つ
+    @State private var patchSearch: PatchSearchSheet?
+    /// PR 全体の検索で前回入力した文字と選んでいた結果
+    @State private var patchSearchQuery = PatchSearchQuery()
     /// この PR の Claude Code セッション。再読み込みしても作り直さない
     @State private var claude: ClaudePane?
     @State private var workspaceConfigs = LiveStorage.workspaceConfigs
@@ -66,7 +73,9 @@ struct ReviewWindow: View {
             // LocalizedStringKey で補間すると PR 番号が "1,234" のように桁区切りされるので Text(verbatim:) にする
             .navigationTitle(Text(verbatim: session?.detail.map { "\($0.title) #\(ref.number)" } ?? "\(ref.repository)#\(ref.number)"))
             .navigationSubtitle(ref.repository)
-            .focusedSceneValue(\.openQuickOpen, session?.state == .loaded ? QuickOpenAction(ref: ref) { isQuickOpenPresented = true } : nil)
+            .focusedSceneValue(\.openQuickOpen, windowAction { isQuickOpenPresented = true })
+            .focusedSceneValue(\.findInDiff, windowAction { isFindPresented = true })
+            .focusedSceneValue(\.searchPullRequest, windowAction { if let session { openPatchSearch(session) } })
             .task {
                 guard session == nil else { return }
                 // 再読み込みのたびにトークンを読み直す (設定で直したトークンを使うため)
@@ -92,6 +101,11 @@ struct ReviewWindow: View {
                     await reviewWorktrees.windowClosed(ref)
                 }
             }
+    }
+
+    /// メニューから呼ぶ操作。読み込みが終わるまでは nil にして、メニューの項目を押せなくする
+    private func windowAction(_ perform: @escaping () -> Void) -> ReviewWindowAction? {
+        session?.state == .loaded ? ReviewWindowAction(ref: ref, perform: perform) : nil
     }
 
     /// このリポジトリの置き場所 (名前順)
@@ -204,6 +218,11 @@ struct ReviewWindow: View {
                 }
                 VSplitView {
                 WebView(web.page)
+                    .findNavigator(isPresented: $isFindPresented)
+                    .replaceDisabled()
+                    .onChange(of: isFindPresented) { _, presented in
+                        Log.review.info("\(presented ? "showing" : "hiding", privacy: .public) the find bar ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public)")
+                    }
                     .overlay {
                         if let reason = fileUnavailableReason {
                             ContentUnavailableView("表示できません", systemImage: "doc.questionmark", description: Text(reason))
@@ -375,6 +394,12 @@ struct ReviewWindow: View {
         .sheet(isPresented: $isQuickOpenPresented) {
             if let quickOpenIndex {
                 QuickOpenView(index: quickOpenIndex) { session.selection = $0 }
+            }
+        }
+        .sheet(item: $patchSearch) { sheet in
+            PatchSearchView(index: sheet.index, search: $patchSearchQuery) { match in
+                Log.review.info("opening a pull request search result ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) path=\(match.path, privacy: .public) side=\(match.line.side.rawValue, privacy: .public) line=\(match.line.number, privacy: .public)")
+                Task { await reveal(match.path, line: LineRef(side: match.line.side, line: match.line.number), in: session) }
             }
         }
         .task(id: session.selection) { await show(session.selection, in: session) }
@@ -605,6 +630,12 @@ struct ReviewWindow: View {
         if let findingList { await updateChangedPaths(findingList, session: session) }
     }
 
+    private func openPatchSearch(_ session: ReviewSession) {
+        let index = PatchIndex(session.displayedFiles)
+        Log.review.info("opening the pull request search ref=\(ref.repository, privacy: .public)#\(ref.number, privacy: .public) files=\(session.displayedFiles.count, privacy: .public) unsearchable=\(index.unsearchableFileCount, privacy: .public)")
+        patchSearch = PatchSearchSheet(index: index)
+    }
+
     private func rebuildQuickOpenIndex(_ session: ReviewSession) {
         quickOpenIndex = FuzzyIndex([QuickOpenView.overviewCandidate] + session.displayedFiles.map(\.path))
     }
@@ -790,19 +821,23 @@ struct ReviewWindow: View {
 
     /// 指摘のファイルを開いてその行へジャンプする。ファイル全体への指摘はファイルの先頭に出ているので、先頭へ戻る
     private func open(_ finding: Finding, in session: ReviewSession) async {
+        await reveal(finding.path, line: finding.line.map { LineRef(side: finding.side, line: $0) }, in: session)
+    }
+
+    /// ファイルを開いてその行へジャンプする。行がなければファイルの先頭へ戻る
+    private func reveal(_ path: String, line: LineRef?, in session: ReviewSession) async {
         // 「前回のレビューから」に入っていないファイルは変更なしで表示されてしまうので、全体に戻して差分を開く
         if session.range == .sinceLastReview,
-           !session.displayedFiles.contains(where: { $0.path == finding.path }),
-           session.files.contains(where: { $0.path == finding.path }) {
+           !session.displayedFiles.contains(where: { $0.path == path }),
+           session.files.contains(where: { $0.path == path }) {
             await changeRange(.all, in: session)
         }
-        let line = finding.line.map { LineRef(side: finding.side, line: $0) }
-        if session.selection == .file(finding.path), displayedPath == finding.path {
+        if session.selection == .file(path), displayedPath == path {
             if let line { web.revealLine(line) } else { web.scrollToTop() }
             return
         }
-        pendingReveal = line.map { (finding.path, $0) }
-        session.selection = .file(finding.path)
+        pendingReveal = line.map { (path, $0) }
+        session.selection = .file(path)
     }
 
     private func show(_ item: ReviewItem, in session: ReviewSession) async {
@@ -855,18 +890,22 @@ struct ReviewWindow: View {
     }
 }
 
-/// 前面のレビューウィンドウの Quick Open を開く操作。
+/// 前面のレビューウィンドウでメニューから呼ぶ操作 (Quick Open や検索を開く)。
 /// クロージャは比較できないので、どのウィンドウのものかを PR で比較できるようにして包む
-struct QuickOpenAction: Equatable {
+struct ReviewWindowAction: Equatable {
     let ref: PRRef
-    let open: () -> Void
+    let perform: () -> Void
 
-    static func == (lhs: QuickOpenAction, rhs: QuickOpenAction) -> Bool { lhs.ref == rhs.ref }
+    static func == (lhs: ReviewWindowAction, rhs: ReviewWindowAction) -> Bool { lhs.ref == rhs.ref }
 }
 
 extension FocusedValues {
     /// ⌘P (メニューの「ファイルを開く…」) で使う
-    @Entry var openQuickOpen: QuickOpenAction?
+    @Entry var openQuickOpen: ReviewWindowAction?
+    /// ⌘F (メニューの「検索…」) で差分の検索バーを出す
+    @Entry var findInDiff: ReviewWindowAction?
+    /// ⇧⌘F (メニューの「PR 全体を検索…」) で使う
+    @Entry var searchPullRequest: ReviewWindowAction?
 }
 
 /// メニューの「ファイルを開く…」(⌘P)。前面がレビューウィンドウのときだけ有効
@@ -874,9 +913,41 @@ struct QuickOpenMenuItem: View {
     @FocusedValue(\.openQuickOpen) private var openQuickOpen
 
     var body: some View {
-        Button("ファイルを開く…") { openQuickOpen?.open() }
+        Button("ファイルを開く…") { openQuickOpen?.perform() }
             .keyboardShortcut("p", modifiers: .command)
             .disabled(openQuickOpen == nil)
+    }
+}
+
+/// 編集メニューの「検索」。差分の検索バー (⌘F・⌘G・⇧⌘G) と PR 全体の検索 (⇧⌘F)。前面がレビューウィンドウのときだけ有効。
+/// TextEditingCommands の「検索…」は差分にフォーカスがないと押せない (ファイルツリーで選んだ直後など) ので、
+/// 検索バーは binding で出し、「次を検索」「前を検索」だけ検索バーと同じ操作を応答チェーンに送る
+struct FindMenu: View {
+    @FocusedValue(\.findInDiff) private var findInDiff
+    @FocusedValue(\.searchPullRequest) private var searchPullRequest
+
+    var body: some View {
+        Menu("検索") {
+            Button("検索…") { findInDiff?.perform() }
+                .keyboardShortcut("f", modifiers: .command)
+            Button("次を検索") { Self.send(.next) }
+                .keyboardShortcut("g", modifiers: .command)
+            Button("前を検索") { Self.send(.previous) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+            Divider()
+            Button("PR 全体を検索…") { searchPullRequest?.perform() }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+        }
+        .disabled(findInDiff == nil)
+    }
+
+    /// 差分か検索バーにフォーカスがあれば、WebView が受け取って次 (前) の一致を選ぶ。
+    /// WebView は sender をメニューの項目として扱い (NSMenuItem 以外を渡すと落ちる)、tag で操作を見分ける
+    private static func send(_ action: NSFindPanelAction) {
+        let item = NSMenuItem()
+        item.tag = Int(action.rawValue)
+        let handled = NSApp.sendAction(#selector(NSTextView.performFindPanelAction(_:)), to: nil, from: item)
+        Log.review.info("finding the \(action == .next ? "next" : "previous", privacy: .public) match in the diff handled=\(handled, privacy: .public)")
     }
 }
 
@@ -904,4 +975,10 @@ private struct ReviewBanner<Actions: View>: View {
 private struct FindingsTaskID: Equatable {
     let config: WorkspaceConfig?
     let generation: Int
+}
+
+/// `.sheet(item:)` に渡す PR 全体の検索。表示と中身を 1 つの値にして、初回に空のシートが出ないようにする
+private struct PatchSearchSheet: Identifiable {
+    let id = UUID()
+    let index: PatchIndex
 }

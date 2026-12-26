@@ -107,8 +107,10 @@ nonisolated struct FileChange: Identifiable, Hashable, Sendable {
     let status: FileChangeStatus
     let additions: Int
     let deletions: Int
-    /// GitHub が patch を返したか。バイナリや巨大なファイルでは返らない
-    let hasPatch: Bool
+    /// GitHub が返した unified diff。バイナリや巨大なファイルでは返らない
+    let patch: String?
+
+    var hasPatch: Bool { patch != nil }
 }
 
 nonisolated struct ConversationItem: Identifiable, Sendable, Equatable {

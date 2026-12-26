@@ -60,6 +60,9 @@ struct SidingApp: App {
             CommandGroup(replacing: .printItem) {
                 QuickOpenMenuItem()
             }
+            CommandGroup(replacing: .textEditing) {
+                FindMenu()
+            }
         }
 
         WindowGroup("レビュー", for: PRRef.self) { $ref in
